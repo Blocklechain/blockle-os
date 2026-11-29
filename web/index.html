@@ -34,7 +34,7 @@
 </header>
 
 <div class="phase-strip">
-  <strong>Phase 1 of 5 is implemented.</strong> The verifier core is built and tested. Everything downstream of it is a plan — <a href="/roadmap.html">stated phase by phase</a>.
+  <strong>Phase 1 is done; Phase 2 is in progress.</strong> The verifier core is built and tested, and the integration layer builds and passes its own suites — but has never run on hardware. Phases 3–5 are a plan — <a href="/roadmap.html">stated phase by phase</a>.
 </div>
 
 <main id="main">
@@ -200,6 +200,49 @@
     <div class="note">
       <span class="nt">Why there are two algorithms at all</span>
       ML-DSA-44&rsquo;s public key is 1312 bytes. An ATmega328P has 2048 bytes of RAM in total &mdash; so the key alone is roughly two-thirds of the part, before the signature, before the verifier&rsquo;s working state, before your application. That is not a tuning problem with a clever answer; there is no arrangement of ML-DSA that fits, because the key does not fit. <strong>LMS exists for that tier, and that is why NIST approved it separately.</strong> It is not a weaker fallback for people who couldn&rsquo;t afford the real thing.
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Phase 2, in progress</span>
+    <h2>It now speaks to the build systems you already use</h2>
+    <p class="section-lede">A verifier nobody can call is a library, not a product. Four integrations exist so the thing can be reached from where firmware is actually built &mdash; each one builds and passes its own suite, and <strong>not one of them has run on hardware or inside its upstream&rsquo;s own build system.</strong> That line is the point of this section, not a disclaimer at the bottom of it.</p>
+
+    <div class="tscroll">
+      <table>
+        <caption>Run it yourself: <code>make -C integration ci</code> from a checkout. Every figure below is that command&rsquo;s output, not a summary of it.</caption>
+        <thead>
+          <tr><th scope="col">Integration</th><th scope="col">What exists</th><th scope="col">Checked</th><th scope="col">Not done</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">MCUboot<span class="sub">The bootloader Zephyr, Nordic, NXP and Espressif ship</span></th>
+            <td>An LMS/HSS signature type &mdash; <code>IMAGE_TLV_LMS</code>, TLV <code>0x26</code> &mdash; plus imgtool support and a wire spec.</td>
+            <td><span class="pill spec">11 configurations</span><span class="sub">Against MCUboot pinned at <code>e78d550</code>: 9 compile under <code>-Werror</code> for Cortex-M33, 2 are refused on purpose. A valid image is accepted; a wrong key and four classes of bit flip &mdash; payload, LM-OTS, Merkle path, key-hash TLV &mdash; are rejected. 8224 bytes read from an 8224-byte signed region, so the image is read once</span></td>
+            <td><span class="pill pending">Not upstream</span><span class="sub"><code>UPSTREAMING.md</code> is a proposal, not an accepted PR. No <code>west</code>, no board, and swap/revert untouched</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Zephyr<span class="sub">750+ supported boards</span></th>
+            <td>A module: <code>module.yml</code>, Kconfig, CMake, a parameter-set policy layer, a flash-backed reader and a sample app.</td>
+            <td><span class="pill spec">179 policy cases</span><span class="sub">Over 6 configurations, plus 24 flash-reader cases and the sample on the host. Cross-compiled for ARMv6-M and partially linked against the real archive: 769 bytes of glue, one undefined symbol &mdash; Zephyr&rsquo;s own <code>flash_read</code></span></td>
+            <td><span class="pill pending">No west build</span><span class="sub">No Zephyr tree or SDK here, so the module interface is written to spec and unexercised</span></td>
+          </tr>
+          <tr>
+            <th scope="row">PSA Crypto API<span class="sub">The Arm-ecosystem standard surface</span></th>
+            <td>The four transparent-driver entry points, plus a verify-only subset for a platform with no PSA at all.</td>
+            <td><span class="pill spec">127 / 133 checks</span><span class="sub">Without and with ML-DSA, 0 failures. Identifiers are transcribed from the PSA Certified Crypto API 1.3 PQC Extension &mdash; none invented, none in a vendor-defined range</span></td>
+            <td><span class="pill nofit">Not certified</span><span class="sub">No <code>&lt;psa/crypto.h&gt;</code> here, so dispatch inside a real PSA implementation is unproven. No certification is claimed</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Anti-rollback &amp; root of trust<span class="sub">The part that makes a signature mean something</span></th>
+            <td>A portable OTP interface, a thermometer-coded fuse counter, key-anchor slots and the fail-closed boot decision.</td>
+            <td><span class="pill spec">212 assertions</span><span class="sub">Through the C ABI from C, plus 70 unit and 3 porting-contract tests, clippy with the no-panic lints denied on all four targets</span></td>
+            <td><span class="pill nofit">RAM mock only</span><span class="sub">No silicon port exists, and a mock is explicitly not a root of trust. Code size and stack for this layer are not measured</span></td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   </div>
 </section>

@@ -66,7 +66,19 @@ def find_objdump() -> list[str] | None:
     codegen backend), then a system llvm-objdump, then plain objdump. Apple's
     /usr/bin/objdump is LLVM's and handles ELF and thumb, so a stock macOS box
     can run this with nothing installed.
+
+    Every candidate is PROBED rather than trusted by name. `objdump` on Linux is
+    GNU binutils, which has no `--triple=` and cannot disassemble a thumb ELF
+    archive built for a target it was not configured for; picking it by name
+    made this check fail on Linux while passing on macOS, where the same name is
+    LLVM's. The name says nothing — only `--version` does.
     """
+    def is_llvm(path: str) -> bool:
+        out = subprocess.run(
+            [path, "--version"], capture_output=True, text=True, check=False
+        )
+        return out.returncode == 0 and "LLVM" in (out.stdout + out.stderr)
+
     sysroot = subprocess.run(
         ["rustc", "--print", "sysroot"], capture_output=True, text=True, check=False
     )
@@ -76,7 +88,7 @@ def find_objdump() -> list[str] | None:
             return [str(candidate)]
     for name in ("llvm-objdump", "objdump", "gobjdump"):
         found = shutil.which(name)
-        if found:
+        if found and is_llvm(found):
             return [found]
     return None
 

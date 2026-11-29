@@ -16,7 +16,13 @@
 # need a separate setup step.
 [toolchain]
 channel = "1.98.1"
-components = ["rustfmt", "clippy"]
+# llvm-tools supplies the llvm-objdump that `make verify-codegen` disassembles
+# the fault-injection probe with. It is pinned here rather than left to the host
+# because the host's `objdump` is GNU binutils on Linux and LLVM's on macOS —
+# same name, different tool, and only one of them can read a thumb ELF archive
+# for a target it was not built for. Shipping it with the toolchain means the
+# disassembler always matches the codegen backend that produced the code.
+components = ["rustfmt", "clippy", "llvm-tools"]
 targets = [
     "thumbv6m-none-eabi",     # Cortex-M0/M0+ — the small-microcontroller floor
     "thumbv7em-none-eabihf",  # Cortex-M4F  — the mainstream MCU target
