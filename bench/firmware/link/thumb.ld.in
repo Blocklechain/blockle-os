@@ -1,0 +1,98 @@
+/* Linker script TEMPLATE for the Cortex-M measurement firmware.
+ *
+ * `build.rs` substitutes @FLASH_LEN@ and @RAM_LEN@ and writes the result into
+ * OUT_DIR, because the two Cortex-M targets are measured on different emulated
+ * boards and therefore have different memory maps:
+ *
+ *   thumbv6m-none-eabi    qemu -machine lm3s6965evb  256K flash @ 0, 64K SRAM
+ *   thumbv7em-none-eabihf qemu -machine mps2-an386     4M ZBT  @ 0,  4M SRAM
+ *
+ * Why not one map for both: an ML-DSA-44 verification exhausts 64 KiB of stack,
+ * so on the 64 KiB board that row cannot be measured at all — it faults. The
+ * MPS2 AN386 board is the Cortex-M4 machine QEMU models with enough SRAM to
+ * watermark it, and QEMU has no ARMv6-M machine with more than 64 KiB, which is
+ * why the ARMv6-M ML-DSA row stays unmeasured and says so.
+ *
+ * Board size does not affect any measured quantity: the stack high-water mark
+ * and the instruction count are the same on both boards for every operation
+ * that fits in both. That was checked, not assumed — the Cortex-M4 HSS figure
+ * is byte-identical on lm3s6965evb and mps2-an386.
+ *
+ * What this script is for, beyond booting: it defines `_paint_floor`, the
+ * lowest address the stack-painting harness is allowed to write. Everything
+ * between `_paint_floor` and `_stack_top` is stack and nothing else, which is
+ * what makes the watermark scan unambiguous — a dirty word in that range was
+ * dirtied by the stack, not by a static.
+ */
+
+ENTRY(reset)
+
+MEMORY
+{
+  FLASH : ORIGIN = 0x00000000, LENGTH = @FLASH_LEN@
+  RAM   : ORIGIN = 0x20000000, LENGTH = @RAM_LEN@
+}
+
+_stack_top = ORIGIN(RAM) + LENGTH(RAM);
+
+SECTIONS
+{
+  /* ARMv6-M/ARMv7-M vector table: initial SP, reset, NMI, HardFault.
+   * The exception handlers are not decoration. The DWT probe touches
+   * 0xE0001000, which not every runner implements; if that faults, the
+   * HardFault handler prints a line the driver can read instead of the run
+   * hanging and timing out with no explanation. */
+  .vector_table ORIGIN(FLASH) :
+  {
+    LONG(_stack_top);
+    KEEP(*(.vector_table.reset_vector));
+    KEEP(*(.vector_table.exceptions));
+  } > FLASH
+
+  .text : ALIGN(4)
+  {
+    *(.text .text.*);
+    . = ALIGN(4);
+  } > FLASH
+
+  .rodata : ALIGN(4)
+  {
+    *(.rodata .rodata.*);
+    . = ALIGN(4);
+  } > FLASH
+
+  _sidata = LOADADDR(.data);
+  .data : ALIGN(4)
+  {
+    _sdata = .;
+    *(.data .data.*);
+    . = ALIGN(4);
+    _edata = .;
+  } > RAM AT > FLASH
+
+  .bss (NOLOAD) : ALIGN(4)
+  {
+    _sbss = .;
+    *(.bss .bss.*);
+    *(COMMON);
+    . = ALIGN(8);
+    _ebss = .;
+  } > RAM
+
+  /* Everything above this is stack. Eight bytes of alignment because AAPCS
+   * requires an 8-byte-aligned SP at a public interface. */
+  _paint_floor = ALIGN(_ebss, 8);
+
+  /DISCARD/ :
+  {
+    *(.ARM.exidx .ARM.exidx.*);
+    *(.ARM.extab .ARM.extab.*);
+  }
+}
+
+/* If the paintable window is small, the high-water measurement can saturate
+ * and report a floor instead of a maximum. Fail the build rather than emit a
+ * number that is quietly a lower bound. The firmware also reports saturation at
+ * run time; this catches it at link time. */
+ASSERT(_stack_top - _paint_floor > 16K,
+       "less than 16 KiB of paintable stack: the watermark could saturate");

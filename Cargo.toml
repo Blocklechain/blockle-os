@@ -1,0 +1,65 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/pqverify",
+    "crates/pqverify-ffi",
+    "crates/boot",
+    "bench",
+]
+
+# `bench` is the only member that needs std and a host target. Keeping it out of
+# the cross-compiled set is why the per-target build commands in the README name
+# crates explicitly with `-p` instead of using `--workspace`.
+default-members = [
+    "crates/pqverify",
+    "crates/pqverify-ffi",
+    "crates/boot",
+    "bench",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Blocklechain/blockle-os"
+homepage = "https://os.blockle.org"
+rust-version = "1.98"
+
+[workspace.dependencies]
+# --- verifier core -------------------------------------------------------
+#
+# sha2 is the ONLY cryptographic dependency of the verifier core. LMS (RFC 8554)
+# is defined entirely in terms of SHA-256, so this one crate covers the whole
+# hash-based path. default-features = false drops std and the asm backends,
+# leaving a portable `core`-only implementation.
+sha2 = { version = "0.10", default-features = false }
+
+# ML-DSA comes from fips204. We do not reimplement it. It is optional
+# and off by default because its key/signature/RAM sizes do not fit the
+# small-microcontroller profile this crate exists to serve.
+fips204 = { version = "0.4", default-features = false }
+
+pqverify = { path = "crates/pqverify", version = "0.1.0" }
+
+# --- host-side tooling only ---------------------------------------------
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+# A bootloader has no unwinder and nowhere to unwind to. `abort` also removes
+# the landing pads, which is a meaningful chunk of .text on a Cortex-M0+.
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = "s"
+overflow-checks = true
+
+[profile.dev]
+panic = "abort"
+# Kept on deliberately. The verifier core is written so that no arithmetic can
+# overflow; leaving the checks enabled in dev means a mistake shows up as a
+# caught bug in CI rather than as silent wraparound in the field.
+overflow-checks = true

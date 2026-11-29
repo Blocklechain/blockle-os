@@ -1,0 +1,22 @@
+# Per-target link configuration for the measurement firmware.
+#
+# The Cortex-M linker script is NOT named here. It is generated per target by
+# build.rs into OUT_DIR and passed with `cargo:rustc-link-arg-bins`, because the
+# two Cortex-M targets are measured on emulated boards with different amounts of
+# SRAM. See build.rs for which board and why.
+#
+# `--gc-sections` is on because that is how firmware is linked in practice; a
+# `.text` figure measured without it would be larger than the one a product
+# build produces, which is the wrong direction to be wrong in for a claim.
+
+[target.thumbv6m-none-eabi]
+rustflags = ["-C", "link-arg=--gc-sections"]
+
+[target.thumbv7em-none-eabihf]
+rustflags = ["-C", "link-arg=--gc-sections"]
+
+[target.x86_64-unknown-none]
+rustflags = ["-C", "link-arg=-Tlink/x86_64.ld", "-C", "link-arg=--gc-sections"]
+
+[term]
+verbose = false

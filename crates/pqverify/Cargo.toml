@@ -1,0 +1,77 @@
+[package]
+name = "pqverify"
+description = "Post-quantum signature verification for devices with no heap and no OS: LMS (RFC 8554) and ML-DSA (FIPS 204). Verify only."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+categories = ["cryptography", "no-std", "embedded"]
+keywords = ["lms", "rfc8554", "ml-dsa", "post-quantum", "verified-boot"]
+
+[dependencies]
+# The only cryptographic dependency of the LMS path. RFC 8554 is defined over
+# SHA-256 and nothing else, so this one crate is the whole hash requirement.
+sha2 = { workspace = true }
+
+# ML-DSA. Optional and off by default — see `src/mldsa/mod.rs` for the RAM
+# numbers that make it unsuitable as the default on small parts.
+fips204 = { workspace = true, optional = true }
+
+[dev-dependencies]
+hex = { workspace = true }
+
+# Dev-only, and only used by tests/mldsa.rs: the ML-DSA tests sign with
+# `fips204` directly and verify through this crate's wrapper. Signing is a test
+# fixture here, not a capability of the library — `pqverify` itself has no
+# signing code and no RNG, and this dependency does not change that.
+fips204 = { version = "0.4", features = [
+    "default-rng",
+    "ml-dsa-44",
+    "ml-dsa-65",
+    "ml-dsa-87",
+] }
+
+# On bare metal, force sha2's portable software implementation.
+#
+# Two reasons, one of which is not optional:
+#
+# 1. It does not compile otherwise. `x86_64-unknown-none` is built with
+#    `-mmx,-sse,+soft-float`, and sha2's x86 SHA-NI backend is written in terms
+#    of SIMD vectors. Without SSE, LLVM cannot legalise them and the build dies
+#    with "Do not know how to split the result of this operator!" — an LLVM
+#    error, not a Rust one, so there is no nicer diagnostic to wait for.
+# 2. The dispatching backends reach for `cpufeatures`, which does runtime CPU
+#    detection. In a bootloader that means executing CPUID (or reading an ID
+#    register) before the platform is initialised, to choose between code paths
+#    only one of which was ever tested on the device. One implementation
+#    everywhere means what is tested is what ships.
+#
+# Host builds keep the accelerated path: `bench` wants it, and a host is not a
+# target BlockleOS boots on.
+[target.'cfg(target_os = "none")'.dependencies]
+sha2 = { workspace = true, features = ["force-soft"] }
+
+[features]
+default = []
+
+# ML-DSA verification via `fips204`, one feature per FIPS 204 parameter set.
+# Expected on for the x86-64 kernel target; expected off for Cortex-M0+ class
+# parts, where none of the three tiers fits — see `src/mldsa/mod.rs` for the
+# measured stack figures behind that statement.
+#
+# Split per tier because each one costs flash that a small part may not have,
+# and because a device with a single-tier policy should not carry verifiers for
+# strengths it will never accept.
+mldsa-44 = ["dep:fips204", "fips204/ml-dsa-44"]
+mldsa-65 = ["dep:fips204", "fips204/ml-dsa-65"]
+mldsa-87 = ["dep:fips204", "fips204/ml-dsa-87"]
+
+# All three tiers. Kept as the name `mldsa` so the existing build aliases in
+# `.cargo/config.toml`, the Makefile and the README continue to mean "the
+# ML-DSA build", now covering every tier the crate wraps.
+mldsa = ["mldsa-44", "mldsa-65", "mldsa-87"]
+
+[package.metadata.docs.rs]
+all-features = true

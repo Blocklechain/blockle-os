@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="BlockleOS">
+  <rect width="32" height="32" rx="7" fill="#07090c"/>
+  <!-- package pins -->
+  <g stroke="#2b3545" stroke-width="2" stroke-linecap="round">
+    <path d="M11 4v3M16 4v3M21 4v3M11 25v3M16 25v3M21 25v3"/>
+    <path d="M4 11h3M4 16h3M4 21h3M25 11h3M25 16h3M25 21h3"/>
+  </g>
+  <!-- die -->
+  <rect x="7" y="7" width="18" height="18" rx="3.5" fill="#10141b" stroke="#7aa2f7" stroke-width="1.6"/>
+  <!-- accept mark -->
+  <path d="M11.6 16.3l2.9 2.9 5.9-5.9" fill="none" stroke="#45d1a0" stroke-width="2.3"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

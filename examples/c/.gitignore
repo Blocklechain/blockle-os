@@ -1,0 +1,6 @@
+# Build output of this example.
+#
+# The workspace .gitignore covers target/ and *.a, but this directory links its
+# own ELFs and map files, which are nobody's source of truth. `make clean`
+# removes them; this keeps a forgotten `make` from committing them.
+build/

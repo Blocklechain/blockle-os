@@ -1,0 +1,32 @@
+[package]
+name = "blockle-os-bench"
+description = "Measurement harness for the BlockleOS verifier: host throughput, cross-target code size, and QEMU runs. Host tool."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "blockle-os-bench"
+path = "src/main.rs"
+
+[dependencies]
+# Built with the `mldsa` feature so the harness can measure both paths and
+# report the size difference, which is the number that justifies LMS existing.
+pqverify = { workspace = true, features = ["mldsa"] }
+
+anyhow = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Host-side only, and only to produce the ML-DSA-44 fixture the measurement
+# firmware needs: `pqverify` has no signing code and never will, so the vector
+# has to be signed by `fips204` directly. Same crate and major version the chain
+# workspace already depends on, with the OS RNG enabled because this runs on a
+# host and not on a device. Nothing in this dependency reaches the verifier core
+# or any product image.
+fips204 = { version = "0.4", features = ["default-rng", "ml-dsa-44"] }

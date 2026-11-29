@@ -1,0 +1,40 @@
+[package]
+name = "mldsa-fw"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+pqverify = { path = "../../crates/pqverify", features = ["mldsa"] }
+
+[lib]
+name = "mldsa_fw"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fwbase"
+path = "src/bin/fwbase.rs"
+
+[[bin]]
+name = "fw44"
+path = "src/bin/fw44.rs"
+
+[[bin]]
+name = "fw65"
+path = "src/bin/fw65.rs"
+
+[[bin]]
+name = "fw87"
+path = "src/bin/fw87.rs"
+
+# Mirrors the BlockleOS workspace release profile exactly.
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = "s"
+overflow-checks = true
+debug = true
+strip = false

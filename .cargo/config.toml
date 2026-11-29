@@ -1,0 +1,48 @@
+# BlockleOS cargo configuration.
+#
+# Deliberately NOT setting `[build] target`. The point of this workspace is that
+# the verifier builds for several targets; pinning a default would make
+# `cargo build` mean one of them and quietly stop checking the others.
+
+[alias]
+# One word per target, so the cross builds are as easy to run as `cargo build`
+# and there is no excuse for only checking the host.
+#
+# `bench` is excluded from these: it is a std host tool and will not build for a
+# bare-metal target, which is correct and not something to work around.
+m0        = "build -p pqverify -p pqverify-ffi -p blockle-boot --target thumbv6m-none-eabi"
+m4        = "build -p pqverify -p pqverify-ffi -p blockle-boot --target thumbv7em-none-eabihf"
+kernel    = "build -p pqverify -p pqverify-ffi -p blockle-boot --target x86_64-unknown-none"
+
+# Same three with ML-DSA compiled in. Expected to be used for the kernel target;
+# run for the thumb targets too so the day it stops fitting is a build failure
+# and not a surprise in the field.
+m0-mldsa     = "build -p pqverify --features mldsa --target thumbv6m-none-eabi"
+m4-mldsa     = "build -p pqverify --features mldsa --target thumbv7em-none-eabihf"
+kernel-mldsa = "build -p pqverify --features mldsa --target x86_64-unknown-none"
+
+# The no-panic contract, mechanically checked. If this fails, a panicking
+# construct reached the verifier core.
+lint-core = "clippy -p pqverify --all-features --all-targets -- -D warnings"
+
+[target.thumbv6m-none-eabi]
+# QEMU's lm3s6965evb is a Cortex-M3 board; it is used here because it is the
+# machine qemu-system-arm actually ships a model for, and `-cpu cortex-m0`
+# constrains the ISA to what an M0+ can execute. It is a correctness harness,
+# not a timing model: an M0+ instruction stream running on a QEMU M3 says
+# nothing about cycles on real silicon, so no performance number may come from
+# this runner. See bench/src/main.rs.
+runner = "qemu-system-arm -cpu cortex-m0 -machine lm3s6965evb -nographic -semihosting-config enable=on,target=native -kernel"
+
+[target.thumbv7em-none-eabihf]
+runner = "qemu-system-arm -cpu cortex-m4 -machine lm3s6965evb -nographic -semihosting-config enable=on,target=native -kernel"
+# No rustflags. The `-eabihf` in the triple already means the hard-float ABI and
+# an FPU, so restating it with `-C target-feature=+vfp4d16sp` adds nothing and
+# earns a "use of this feature might be unsound" warning from rustc. The
+# verifier uses no floating point at all.
+
+[target.x86_64-unknown-none]
+runner = "qemu-system-x86_64 -nographic -no-reboot -kernel"
+
+[term]
+verbose = false

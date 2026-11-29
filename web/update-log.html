@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>A tamper-evident public update log — BlockleOS</title>
+<meta name="description" content="A signature tells you who signed an image. It does not tell you that anyone else was allowed to see it. An append-only public log of every image you sign closes that gap — and the device checks it with the SHA-256 it already has.">
+<link rel="canonical" href="https://os.blockle.org/update-log.html">
+<meta name="theme-color" content="#07090c">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="article">
+<meta property="og:title" content="A tamper-evident public update log — BlockleOS">
+<meta property="og:description" content="A signature proves who signed an image. A log proves it was published to everyone, not built for one target.">
+<meta property="og:url" content="https://os.blockle.org/update-log.html">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="7" y="7" width="18" height="18" rx="3.5" fill="#10141b" stroke="#7aa2f7" stroke-width="1.6"/><g stroke="#2b3545" stroke-width="2" stroke-linecap="round"><path d="M11 4v3M16 4v3M21 4v3M11 25v3M16 25v3M21 25v3"/><path d="M4 11h3M4 16h3M4 21h3M25 11h3M25 16h3M25 21h3"/></g><path d="M11.6 16.3l2.9 2.9 5.9-5.9" fill="none" stroke="#45d1a0" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Blockle<span class="os">OS</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/">Overview</a>
+      <a href="/tiers.html">What fits where</a>
+      <a href="/measured.html">Measured numbers</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/update-log.html" aria-current="page">Update log</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero">
+  <div class="wrap">
+    <span class="eyebrow">Phase 5 &mdash; design</span>
+    <h1>A tamper-evident public update log</h1>
+    <p class="lede">A signature tells you <em>who</em> signed an image. It does not tell you that anyone else was ever allowed to see it. That second property is the one that decides whether a stolen signing key costs you an incident report or a fleet.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="note design">
+      <span class="nt">Status: design only</span>
+      <strong>None of this is running today.</strong> It is Phase 5 of five, and Phase 1 is the only phase that is implemented. This page exists so the design can be argued with before it is built &mdash; particularly the availability trade at the end, which is where this kind of scheme usually goes wrong in practice. If you are a product security lead with an objection, it is more useful now than after there is code.
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">The gap</span>
+    <h2>Signing solves one problem completely and another one not at all</h2>
+    <div class="read">
+      <p><strong>Completely:</strong> an attacker who does not hold your signing key cannot produce an image your devices will accept. Post-quantum signatures extend that guarantee past the point where ECDSA stops providing it, which is the whole subject of the rest of this site.</p>
+      <p><strong>Not at all:</strong> an attacker who <em>does</em> hold the key can produce an image your devices will accept, and nothing about the image reveals that it was never part of a public release. Signature verification cannot help here, because the signature is genuine.</p>
+      <p>Run through the cases that actually happen. Credentials to the signing HSM are phished. A build machine with signing access is compromised. An engineer with legitimate access is leaving and is angry. A large customer asks for &mdash; or a jurisdiction compels &mdash; one special build for one site, which then quietly becomes three. A signing key is used correctly for ten years and then restored from a backup onto a second machine by someone following a disaster-recovery runbook nobody had tested.</p>
+      <p>In every one of those, the signature is valid. The device boots. Your telemetry shows a version string the image itself chose. <strong>There is no cryptographic question to ask, because the cryptography is working as designed.</strong></p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">The addition</span>
+    <h2>Publish the list, and make the list impossible to edit afterwards</h2>
+    <div class="read">
+      <p>An append-only log of every image you sign, published so that everyone sees the same list, closes the gap. The property being claimed is deliberately narrow and worth stating precisely:</p>
+      <p>It is <strong>not</strong> &ldquo;the log is trustworthy&rdquo;. It is that <strong>the log cannot be changed after the fact without the change being detectable &mdash; including by you, its operator.</strong> That is what tamper-evident means here. It is a weaker claim than &ldquo;trusted&rdquo; and a far more useful one, because it is a claim your customer&rsquo;s auditor can verify rather than accept.</p>
+      <p>The consequence for the cases above: a build that was signed but never published either gets rejected by the device or shows up in a public list with a timestamp on it. The attacker&rsquo;s options narrow to &ldquo;be seen&rdquo; or &ldquo;be refused&rdquo;. Neither of those is &ldquo;be silent&rdquo;, and silent is the one that costs you the fleet.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Mechanism</span>
+    <h2>Four steps, and none of them are new</h2>
+
+    <ol class="flow">
+      <li>
+        <h3>Sign</h3>
+        <p>Your signing service produces the image signature exactly as it does today. One extra output: a log entry holding the image digest and its metadata &mdash; product, version, hardware identifier, build inputs, whatever your release process already records.</p>
+      </li>
+      <li>
+        <h3>Append</h3>
+        <p>The entry is appended to the log. The log is a Merkle tree: each entry is a leaf, and the tree has a single 32-byte root that commits to every entry in it. Change one byte of one entry and the root changes.</p>
+      </li>
+      <li>
+        <h3>Publish the root</h3>
+        <p>The root is published periodically, somewhere widely replicated and append-only, where it can be fetched by anyone and not quietly rewritten by you. If two parties ever see different roots for the same log position, the log has been caught &mdash; that is the whole enforcement mechanism, and it does not require anyone to trust the operator.</p>
+      </li>
+      <li>
+        <h3>Check inclusion</h3>
+        <p>Before accepting an image, the verifier asks for an <em>inclusion proof</em>: the sibling hashes along the path from this entry&rsquo;s leaf up to the root. Recomputing the root from the leaf and that path either matches the published root or it does not. The same check works for a device at boot, for your support engineer in the field, and for your customer&rsquo;s auditor three years later.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Cost on the device</span>
+    <h2>It adds no new cryptography to the component you cannot patch</h2>
+    <div class="read">
+      <p>An inclusion proof in a log of <em>N</em> entries is log&#8322;(<em>N</em>) hashes. For a million published images that is <strong>20 hashes &mdash; about 640 bytes of proof</strong> &mdash; and verifying it is 20 SHA-256 invocations over 64 bytes each.</p>
+      <p>Your device already has SHA-256, because that is the only primitive LMS verification needs. So log-inclusion checking adds <strong>no new algorithm, no new library, and no new attack surface</strong> to the boot path. It adds a few hundred bytes of proof to parse and a 32-byte root to store next to the public key &mdash; and the parser is the same kind of length-checked, no-panic byte walking the signature parser already does.</p>
+      <p>That is a real advantage of having chosen a hash-based signature scheme for the bottom tiers, and it was not the original reason for choosing one.</p>
+    </div>
+    <div class="note warn">
+      <span class="nt">That is arithmetic, not a measurement</span>
+      The proof size and hash count above follow from the structure of a Merkle tree. They are not a measurement of our implementation, because <strong>there is no implementation yet</strong>. The flash and stack cost of adding an inclusion check to the boot path therefore has no figure at all, and it is listed in the not-measured table on the <a href="/measured.html">measured numbers</a> page rather than guessed at here.
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">What it buys you</span>
+    <h2>Four things, in the language of your problems</h2>
+    <ul class="plain">
+      <li>
+        <b>A targeted build stops being silent.</b>
+        An image signed with your real key but never published is refused by a device that requires inclusion. If the attacker publishes it to get past that, it is in a public list with a timestamp, visible to you and to anyone monitoring. Either outcome is detection. Today there is no third outcome to detect.
+      </li>
+      <li>
+        <b>Key compromise becomes bounded and discoverable.</b>
+        Right now a stolen signing key is undetectable until a device misbehaves badly enough for someone to investigate &mdash; which in a 15-year deployment could be years. With a log, the window between misuse and evidence is the publication interval, and the evidence is timestamped by someone other than the attacker.
+      </li>
+      <li>
+        <b>&ldquo;What is this unit running&rdquo; becomes a checkable claim.</b>
+        A field dispute, a safety investigation, a warranty argument, a regulator&rsquo;s question about a specific serial number. The answer becomes a digest plus an inclusion proof rather than a row in a database that somebody with write access could have changed &mdash; including, from your customer&rsquo;s point of view, you.
+      </li>
+      <li>
+        <b>Recall scope stops being an archaeology project.</b>
+        The log is the authoritative, timestamped list of what you shipped and when, and it is the same list your customer and their auditor see. Nobody has to reconcile three build systems and a spreadsheet under time pressure.
+      </li>
+    </ul>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Precedent</span>
+    <h2>This is not a new idea, and that is the point</h2>
+    <div class="read">
+      <p>The web PKI has run exactly this mechanism, at internet scale, since 2013. <strong>Certificate Transparency</strong> &mdash; RFC 6962, now RFC 9162 &mdash; requires certificates to be published to append-only logs, and browsers enforce it: a certificate without evidence of log inclusion is not trusted. It has caught real misissuance, including by certificate authorities who were not expecting to be caught, and it did so because the evidence was public rather than because anyone audited them.</p>
+      <p>The sum of what is proposed here is: <strong>do for firmware images what browsers already do for certificates.</strong></p>
+      <p>Firmware is in several ways the easier case. There are vastly fewer images than certificates, so the logs are small and the proofs are short. The publisher and the verifier are usually the same organisation, so there is no cross-industry governance problem to solve first. And the device already carries the hash function, which is the only primitive involved.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">The one genuinely contested choice</span>
+    <h2>Where the root gets published</h2>
+    <div class="read">
+      <p>A log root is a 32-byte value. For the tamper-evidence to be worth anything, it has to be published somewhere that is <strong>append-only</strong>, <strong>replicated beyond the vendor&rsquo;s control</strong>, and <strong>timestamped by someone other than the vendor</strong>. Any medium with those three properties works, and the device&rsquo;s check is identical in every case: recompute a root, compare 32 bytes.</p>
+      <p><strong>The log we could run for you has the third property and not the second.</strong> It is one service on our own infrastructure, so it is replicated beyond <em>you</em> and not beyond <em>us</em> &mdash; which is a smaller claim than this kind of page usually makes, and it is the one that is true. It is the last row of the table below, stated at what it is, and the two rows we would actually recommend are not ours.</p>
+    </div>
+
+    <div class="tscroll">
+      <table>
+        <caption>The device-side code does not change between these rows. This is a programme and compliance decision, not a cryptographic one. The last row is the one we can actually offer, and it is listed at what it is.</caption>
+        <thead>
+          <tr><th scope="col">Where the root goes</th><th scope="col">Append-only</th><th scope="col">Replicated beyond you</th><th scope="col">Timestamped by</th><th scope="col">Honest assessment</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Your own server</th>
+            <td>No</td><td>No</td><td>You</td>
+            <td>Fine against accidental corruption. Useless against anyone who can write to your server, which includes anyone who has already compromised your signing pipeline.</td>
+          </tr>
+          <tr>
+            <th scope="row">Your server, with independent witnesses co-signing each root</th>
+            <td>Effectively</td><td>Yes, to the extent the witness set is independent</td><td>The witnesses</td>
+            <td>The Certificate Transparency model, and well-proven. The cost is organisational: you have to recruit witnesses who are genuinely independent of you and keep them running for the life of the product.</td>
+          </tr>
+          <tr>
+            <th scope="row">A sector registry run by a regulator or industry body</th>
+            <td>Depends on the registry</td><td>Yes</td><td>The body</td>
+            <td>The strongest option where one exists, because it is the party already asking the questions. Most sectors do not have one.</td>
+          </tr>
+          <tr>
+            <th scope="row">A log we anchor, on infrastructure we run<span class="sub">The medium we can offer today</span></th>
+            <td>By our operation, not by anyone&rsquo;s enforcement</td>
+            <td><b>No &mdash; it is one service, on servers we run</b></td>
+            <td>Us</td>
+            <td><b>This is the first row of this table with our name in the operator column instead of yours, and that is the whole of the difference.</b> One log, anchored by us, on infrastructure we operate. Nobody else holds a copy, nobody else co-signs a root, and the timestamp is ours. We retain administrative authority over that record, and we have used authority of that kind before &mdash; after an incident, to change rules we had already published. So: it is worth something, because it moves the timestamp out of your build pipeline and into a second organisation&rsquo;s, and a compromise of your signing machine does not then also control the evidence. It is worth nothing against us. <b>Independent replication &mdash; several operators holding the same roots, so that a disagreement is visible to anyone who looks &mdash; is on the roadmap and is not built.</b></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note warn">
+      <span class="nt">We are not the independence guarantee, and we will not be sold as one</span>
+      The options we would actually recommend are the second and third rows: <strong>a witness set you recruit, or a registry your regulator already runs.</strong> Both put the timestamp in hands other than ours, which is the entire point of publishing a root at all.
+      <p>What we can offer is the fourth row, and the fourth row is one server. It is useful as a second place to cross-check against, and as a timestamp held by somebody other than your own release pipeline. It is not replication, it is not independent of us, and an auditor who treats it as either has been misled. If that is the property you need, you need the second or third row, and we would rather help you stand one up than claim our own log is something it is not.</p>
+      <p>Getting from here to there is a specific piece of work, not a wish: publish each root in a documented format, let other parties fetch and co-sign it, and make a disagreement between two copies something anyone can detect without our co-operation. Until that exists and someone other than us is running it, the <strong>replicated beyond you</strong> column for our log reads <strong>no</strong>.</p>
+      <p>What stays true regardless: the device stores a 32-byte root and checks a Merkle path, so the medium is a configuration choice and not a different design. That is why this page describes a log rather than a product.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Limits</span>
+    <h2>What a log does not do</h2>
+    <ul class="plain">
+      <li>
+        <b>It does not prevent a key compromise.</b>
+        It makes one discoverable and bounds the window. Your HSM, your access control and your signing-service state management are still the primary controls, and nothing here substitutes for them.
+      </li>
+      <li>
+        <b>It does not tell you an image is safe.</b>
+        It tells you the image is the one that was published to everyone. A published backdoor is still a backdoor &mdash; publicly, with a timestamp. The claim is transparency, not correctness, and conflating the two is how this kind of scheme gets oversold.
+      </li>
+      <li>
+        <b>It does nothing if nobody looks.</b>
+        Certificate Transparency works because independent monitors watch the logs and raise alarms. A log with no monitor is a log that will not catch anything. Who watches yours &mdash; you, your customers, a third party, an automated check in your own release pipeline &mdash; is a programme decision that has to be made deliberately, and it is the part most likely to be skipped.
+      </li>
+      <li>
+        <b>Requiring inclusion on-device trades availability for integrity.</b>
+        A device that refuses an image because it could not fetch an inclusion proof is a device that cannot be patched when the network is down &mdash; which is precisely when you may most need to patch it. The intended resolution is to <strong>ship the inclusion proof inside the image</strong>, next to the signature, so the device makes no network call at verify time and the check is entirely offline. A few hundred extra bytes in the image, no new failure mode. That is the design, and it is <em>untested</em>, which is exactly the kind of thing that should be argued about before Phase 5 rather than after.
+      </li>
+      <li>
+        <b>It adds a second thing you must never lose.</b>
+        The log and its publication history become part of what you have to preserve for the service life of the product, alongside the signing keys and the leaf counter. That is a real operational obligation and it belongs in the plan from the start rather than in a runbook written after the first audit.
+      </li>
+    </ul>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="cta">
+      <h2>Argue with this</h2>
+      <p>This page describes a design with no code behind it. The most valuable thing a product security lead can do with it is tell us where it breaks against a real release process &mdash; particularly the offline-proof approach, and particularly if you operate in a sector where the registry row of that table is already occupied.</p>
+      <p>The implemented part of BlockleOS is <a href="/roadmap.html">Phase 1</a>, and the honest account of what it has and has not been measured doing is on the <a href="/measured.html">measured numbers</a> page.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="mailto:alex@blockle.org?subject=BlockleOS%20update%20log%20%E2%80%94%20design%20feedback">alex@blockle.org</a>
+        <a class="btn btn-ghost" href="/roadmap.html">See the roadmap</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>BlockleOS &mdash; post-quantum verified boot. A project of <a href="https://blockle.org">Alienbeing&nbsp;LLC</a>.</span>
+    <nav aria-label="Footer">
+      <a href="/">Overview</a>
+      <a href="/tiers.html">What fits where</a>
+      <a href="/measured.html">Measured numbers</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="https://github.com/Blocklechain/blockle-os">Source</a>
+      <a href="mailto:alex@blockle.org">Contact</a>
+    </nav>
+    <p class="fine">Phase 1 of 5 is implemented. Phases 2&ndash;5 are a plan, not a schedule, and not a description of working software. Everything on this page is design, with no code behind it, and is labelled as such. No figure on this site is an estimate.</p>
+  </div>
+</footer>
+
+</body>
+</html>

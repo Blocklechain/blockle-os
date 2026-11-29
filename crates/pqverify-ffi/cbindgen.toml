@@ -1,0 +1,124 @@
+# cbindgen configuration for include/pqverify.h.
+#
+# The header is GENERATED AND CHECKED IN. Both halves of that matter:
+#
+# * Generated, because a hand-written header is a second declaration of the
+#   same ABI that nothing checks. The way that bug presents itself is a C caller
+#   passing arguments in the wrong order and getting a status code that looks
+#   plausible.
+# * Checked in, because the point of this crate is that the embedded world does
+#   not have to install a Rust toolchain. `git clone`, `#include "pqverify.h"`,
+#   link `libpqverify.a`. A header produced by a build script would not be there
+#   until someone had already run cargo.
+#
+# Regenerate with tools/gen-header.sh. tools/check-header.sh fails if the
+# checked-in copy has drifted, which is what CI runs.
+
+language = "C"
+header = """
+/*
+ * pqverify.h — C ABI for the BlockleOS post-quantum signature verifier.
+ *
+ * GENERATED FILE. Produced by cbindgen from crates/pqverify-ffi/src/. Do not
+ * edit: regenerate with crates/pqverify-ffi/tools/gen-header.sh. The Rust
+ * source is the single declaration of this ABI; this file is a view of it.
+ *
+ * Schemes:
+ *   LMS / HSS   RFC 8554, NIST SP 800-208   always present; SHA-256 only
+ *   ML-DSA-44   FIPS 204                    only with the `mldsa` feature;
+ *                                           ask pqverify_has_mldsa()
+ *
+ * Verification only. There is no key generation and no signing in this
+ * library, and none is planned. LMS is a stateful scheme whose signing state
+ * belongs in an HSM, not on a device.
+ *
+ * Properties a caller may rely on:
+ *   - No allocation. No malloc, no static scratch pool. Where the library needs
+ *     working memory for the message, the caller passes the buffer in.
+ *   - No global or thread-local state is written by any function. Reentrant;
+ *     callable from an interrupt, before RAM is fully set up, or from several
+ *     cores at once.
+ *   - No pointer passed in is retained past the call.
+ *   - No panic or abort path in the LMS/HSS verifier: every failure comes back
+ *     as a return code. See the README for the one caveat, which concerns the
+ *     third-party ML-DSA dependency.
+ *   - A NULL pointer with a non-zero length is PQV_NULL_POINTER, not a crash.
+ *
+ * Link against libpqverify.a (staticlib) or libpqverify.so / .dylib (cdylib).
+ *
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+"""
+include_guard = "BLOCKLE_PQVERIFY_H"
+cpp_compat = true
+documentation = true
+documentation_style = "c"
+documentation_length = "full"
+# no_includes drops cbindgen's default include list, which contains <stdlib.h>
+# and <stdarg.h>. That matters more than it looks: <stdlib.h> is a HOSTED header.
+# C11 section 4 guarantees a freestanding implementation only provides float.h,
+# iso646.h, limits.h, stdalign.h, stdarg.h, stdbool.h, stddef.h, stdint.h and
+# stdnoreturn.h — and a real bare-metal ARM toolchain without newlib has no
+# stdlib.h at all, so the default list made this header fail to compile for the
+# exact targets the library exists for. Found by cross-compiling examples/c for
+# thumbv6m-none-eabi, which is why that build is part of the deliverable rather
+# than a demo.
+#
+# size_t comes from stddef.h and the fixed-width types from stdint.h. Both are
+# freestanding-guaranteed. Nothing else is needed.
+no_includes = true
+sys_includes = ["stddef.h", "stdint.h"]
+line_length = 88
+tab_width = 4
+style = "both"
+
+# usize is the length of a buffer in memory, which in C is size_t. cbindgen's
+# default of uintptr_t is technically defensible and practically wrong: every
+# caller writes size_t, and on the targets here they are the same type anyway.
+usize_is_size_t = true
+
+[parse]
+parse_deps = false
+
+[export]
+# Order the header the way the API reads rather than the way the parser walked
+# it: constants, then types, then functions.
+item_types = ["constants", "enums", "structs", "unions", "typedefs", "opaque", "functions"]
+prefix = ""
+
+# cbindgen only exports a type if an exported function mentions it. Every entry
+# point here returns `int`, not `PqvStatus`, because that is the right C ABI for
+# a status code — so without this list the status enum would be missing from the
+# header, which is the one type a caller cannot do without. PqvReadFn is here
+# for the same reason: the streaming prototypes spell the function pointer out
+# inline (cbindgen 0.29 mishandles the aliased nullable form), so nothing else
+# pulls the named typedef in.
+include = ["PqvStatus", "PqvReadFn"]
+
+[export.rename]
+# Rust type names are PascalCase; C type names in this project are lower_snake,
+# matching the pqv_ prefix on everything else a C caller sees.
+"PqvStatus" = "pqv_status"
+"PqvInitParams" = "pqv_init_params"
+"PqvReadFn" = "pqv_read_fn"
+
+[enum]
+# PqvOk -> PQV_OK, PqvBadEncoding -> PQV_BAD_ENCODING. The Rust variants carry
+# the Pqv prefix precisely so this transformation lands on the names a C caller
+# expects, rather than dropping bare OK and BAD_ENCODING into the global
+# namespace.
+rename_variants = "ScreamingSnakeCase"
+prefix_with_name = false
+derive_helper_methods = false
+
+[fn]
+args = "auto"
+sort_by = "None"
+
+[const]
+allow_static_const = false
+allow_constexpr = false
+
+[defines]
+"feature = mldsa" = "PQVERIFY_WITH_MLDSA"
+"feature = selftest" = "PQVERIFY_WITH_SELFTEST"

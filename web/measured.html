@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Measured numbers — BlockleOS</title>
+<meta name="description" content="Every figure for the BlockleOS verifier core: what was measured, on what machine, with which command — and the full list of what is not measured, including every cycle count, every wall-clock time on a part, and energy.">
+<link rel="canonical" href="https://os.blockle.org/measured.html">
+<meta name="theme-color" content="#07090c">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Measured numbers — BlockleOS">
+<meta property="og:description" content="Measured numbers name the machine and the command. Everything nobody has run says not measured, with no figure next to it.">
+<meta property="og:url" content="https://os.blockle.org/measured.html">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="7" y="7" width="18" height="18" rx="3.5" fill="#10141b" stroke="#7aa2f7" stroke-width="1.6"/><g stroke="#2b3545" stroke-width="2" stroke-linecap="round"><path d="M11 4v3M16 4v3M21 4v3M11 25v3M16 25v3M21 25v3"/><path d="M4 11h3M4 16h3M4 21h3M25 11h3M25 16h3M25 21h3"/></g><path d="M11.6 16.3l2.9 2.9 5.9-5.9" fill="none" stroke="#45d1a0" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Blockle<span class="os">OS</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/">Overview</a>
+      <a href="/tiers.html">What fits where</a>
+      <a href="/measured.html" aria-current="page">Measured numbers</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/update-log.html">Update log</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero">
+  <div class="wrap">
+    <span class="eyebrow">RAM &middot; flash &middot; cycles</span>
+    <h1>Measured numbers, and the list of ones nobody has measured</h1>
+    <p class="lede">There is a standing rule in this project: a figure comes out of the measurement harness and names the machine and the command that produced it, or it does not get published. The harness prints <code>not measured</code> rather than an estimate, and this page reproduces that faithfully. <strong>Flash cost, stack high-water and instructions per verification are measured. Cycles, wall-clock time on a part, and energy are not measured at all, on any target</strong> &mdash; and those rows are blank rather than filled in optimistically.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="note">
+      <span class="nt">Run conditions for everything on this page</span>
+      <strong>Correctness, lint and C-ABI rows:</strong> re-run 29 November 2026. &nbsp;
+      <strong>Size, stack and instruction rows:</strong> the bench sweep of 29 November 2026, 06:16 UTC, reproduced from <code>bench/RESULTS.md</code> &mdash; the file that <code>make -C bench measure</code> writes, and the only source any number on this page is taken from. &nbsp;
+      <strong>Toolchain:</strong> <code>rustc 1.98.1 (48a229cea 2026-09-01)</code>, pinned in <code>rust-toolchain.toml</code> &mdash; the channel is a version, not &ldquo;stable&rdquo;, because a codegen change between compiler releases can move stack usage or code size enough to matter on a part with 8 KB of RAM. &nbsp;
+      <strong>Firmware profile:</strong> <code>opt-level="s"</code>, LTO, one codegen unit, <code>panic="abort"</code>, <code>overflow-checks</code> on. &nbsp;
+      <strong>Orchestrating host:</strong> aarch64 macOS, Apple silicon. &nbsp;
+      <strong>Emulator:</strong> QEMU 11.1.3, with the instruction-count plugin built against that QEMU&rsquo;s own <code>qemu-plugin.h</code> by Apple clang 16.0.0.
+    </div>
+
+    <ul class="legend">
+      <li><span class="pill measured">Measured</span> A command was run on a named machine and this is what it printed.</li>
+      <li><span class="pill spec">Spec constant</span> Fixed by RFC 8554 or FIPS 204. Not ours to measure or to change.</li>
+      <li><span class="pill pending">Not measured</span> Nobody has run it. <strong>No figure is published for that row at all</strong>, and none will be before there is a reading.</li>
+      <li><span class="pill nofit">Failing</span> It was run and it did not pass, published at the value it came out at. <strong>No row carries this today.</strong> Two did on 28 November &mdash; the lint gate and the C ABI smoke test &mdash; and both were fixed rather than quietly dropped; see the note under Table&nbsp;1.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Table 1</span>
+    <h2>Measured &mdash; correctness, lints and build gates</h2>
+    <p class="section-lede">Each row names the command. They were run from this checkout on 29 November 2026 and this is their output. These are test-runner and compiler results &mdash; counts of tests and violations, not performance figures; the one exception is the host timing row, which comes from the bench harness and is fenced off below. Flash, stack and instruction figures are in Table&nbsp;2.</p>
+
+    <div class="tscroll">
+      <table>
+        <thead>
+          <tr><th scope="col">What</th><th scope="col">Result</th><th scope="col">Command</th><th scope="col">Status</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">RFC 8554 Appendix F, Test Case 1</th>
+            <td>Verifies as HSS (2 levels, h=5/w=8 over h=5/w=8), and its inner single-tree LMS verifies</td>
+            <td class="n">cargo test -p pqverify<br>&nbsp;&nbsp;--test rfc8554</td>
+            <td><span class="pill measured">Measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">RFC 8554 Appendix F, Test Case 2</th>
+            <td>Verifies as HSS (h=10/w=4 over h=5/w=8), and its inner single-tree LMS verifies</td>
+            <td class="n">same</td>
+            <td><span class="pill measured">Measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Vector and negative test suite</th>
+            <td><strong>193 passed, 0 failed, 3 ignored</strong><span class="sub">Across eight test binaries. The three ignored are the exhaustive sweeps, which are run separately &mdash; see the next row and the commands at the foot of this page</span></td>
+            <td class="n">cargo test --workspace</td>
+            <td><span class="pill measured">Measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Exhaustive single-bit mutation rejection</th>
+            <td><strong>22,448 of 22,448 rejected</strong><span class="sub">Every bit of the 162-byte message (1,296) and of the 2,644-byte signature (21,152). Exhaustive, not sampled</span></td>
+            <td class="n">cargo test -p pqverify --release<br>&nbsp;&nbsp;-- --ignored</td>
+            <td><span class="pill measured">Measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Host verification time<span class="sub">2-level HSS, h=5/w=8 over h=5/w=8 &mdash; RFC 8554 Test Case 1</span></th>
+            <td><strong>3,065,805 ns per verification</strong><span class="sub">2,000 timed iterations after a 2,000-iteration warm-up, on aarch64 macOS. Stated once, in the units the harness writes, and quoted nowhere else on this site. <strong>Read it as an order of magnitude, not a benchmark score:</strong> it is the one figure here that is not a property of the compiled code, it was taken on a machine that was not quiesced, and consecutive runs of the same command differ materially</span></td>
+            <td class="n">make -C bench measure</td>
+            <td><span class="pill measured">Measured &mdash; host only</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Cross-target build, default features</th>
+            <td><code>thumbv6m-none-eabi</code>, <code>thumbv7em-none-eabihf</code> and <code>x86_64-unknown-none</code> all build</td>
+            <td class="n">make build-bare</td>
+            <td><span class="pill measured">Measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Cross-target build, ML-DSA compiled in</th>
+            <td>All three targets build with <code>--features mldsa</code></td>
+            <td class="n">cargo build -p pqverify<br>&nbsp;&nbsp;--features mldsa --target &hellip;</td>
+            <td><span class="pill measured">Measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">No-panic lints<span class="sub">unwrap_used, expect_used, indexing_slicing, panic, arithmetic_side_effects and six more</span></th>
+            <td><strong>Zero violations</strong> across all four targets &mdash; no panicking construct and no unchecked arithmetic in the verifier</td>
+            <td class="n">make lint</td>
+            <td><span class="pill measured">Measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Whole <code>make lint</code> gate<span class="sub">The no-panic lints plus <code>-D warnings</code> on four targets</span></th>
+            <td><strong>Passes.</strong> This gate was red on 28 November over four <code>unused variable</code> warnings in the ML-DSA path, promoted to errors by <code>-D warnings</code>. The warnings are gone and the gate is green on a re-run</td>
+            <td class="n">make lint</td>
+            <td><span class="pill measured">Measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">C ABI exercised from C<span class="sub">Hand-written header, compiled with <code>-Wall -Wextra -Werror</code> and called through</span></th>
+            <td><strong>Passes, 0 failures.</strong> Also red on 28 November, over a prototype mismatch on the streaming entry point where the smoke test and the header disagreed about the argument count. The signature now matches, the test links, and every case in it &mdash; including the null-pointer, truncation, short-scratch and bit-flip rejections &mdash; returns the documented error code</td>
+            <td class="n">make test-c</td>
+            <td><span class="pill measured">Measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Both fault-injection predicates survive codegen<span class="sub">The accept decision is two independent checks in the source; this disassembles the compiled form and fails if the optimiser deleted one</span></th>
+            <td>Reached on every commit path, on all three bare-metal targets</td>
+            <td class="n">make verify-codegen</td>
+            <td><span class="pill measured">Measured</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note warn">
+      <span class="nt">Two rows were red on 28 November. Here is what happened to them</span>
+      <p>The lint gate and the C ABI smoke test both failed on the 28 November run, and this page published them as failing, at the value they came out at. Both were harness defects rather than defects in the verifier: four unused parameters tripping <code>-D warnings</code>, and a smoke test calling the streaming entry point with the wrong number of arguments.</p>
+      <p>Both have since been fixed and both gates pass on a re-run, which is why the rows above are green and dated 29 November. <strong>The red statuses were not deleted when they became inconvenient and the green ones are not being claimed for a date they were not run on.</strong> If a gate goes red again, this table will say so again.</p>
+    </div>
+
+    <div class="note">
+      <span class="nt">Before quoting the host verification time</span>
+      That figure describes a development laptop, and it appears exactly once on this site, in the row above. It does not predict a Cortex-M0+ at 8 MHz, and the gap is not a scaling factor: different instruction set, no cache, no branch prediction, a 32-bit barrel shifter where the host has a vector unit and a SHA extension. <strong>It must not be quoted as an embedded figure</strong>, including after dividing by a clock ratio. The harness prints that warning under its own output for the same reason. The figures that <em>do</em> transfer to a part are in Table&nbsp;2.
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Table 2</span>
+    <h2>On the target images: flash, stack and instructions</h2>
+    <p class="section-lede">Every figure in this table is copied from <code>bench/RESULTS.md</code>, which is written by <code>make -C bench measure</code> and is the only place numbers on this site are allowed to come from. Read the three columns differently, because they have three different claims attached.</p>
+
+    <ul class="legend">
+      <li><span class="pill measured">Transfers to silicon</span> <strong>Flash.</strong> Section sizes of a linked image. The code size for a Cortex-M0+ is the code size for a Cortex-M0+ whichever machine ran the compiler.</li>
+      <li><span class="pill measured">Transfers to silicon</span> <strong>Instructions per verification.</strong> An exact count between two marker symbols. A property of the compiled code and the input, so the same image executes the same instructions on a real part.</li>
+      <li><span class="pill spec">Emulated</span> <strong>Stack high-water.</strong> Measured by the image itself, under QEMU. The number is the real maximum for that code and input, but it was taken in an emulator, not on a part.</li>
+      <li><span class="pill pending">Not measured</span> <strong>Cycles.</strong> On every row, on every target. Cycles depend on pipeline, flash wait states and bus behaviour, none of which an emulator models.</li>
+    </ul>
+
+    <div class="tscroll">
+      <table>
+        <caption>Flash is <code>.vector_table + .text + .rodata + .data</code>; <code>.bss</code> is excluded because it is RAM. <strong>&Delta;</strong> is against the control image on the same target and feature set &mdash; the identical harness with the verification removed &mdash; so it is the cost of the operation and not of the measurement scaffolding. Stack high-water includes the harness frame below the call site, which is what the control row measures and can be subtracted.</caption>
+        <thead>
+          <tr><th scope="col">Target</th><th scope="col">Operation</th><th scope="col">Flash total</th><th scope="col">&Delta; flash</th><th scope="col">Stack high-water</th><th scope="col">Instructions / verify</th><th scope="col">Cycles / verify</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Cortex-M0+<span class="sub"><code>thumbv6m-none-eabi</code></span></th>
+            <td>Harness only, no verification <span class="sub">control</span></td>
+            <td class="n">10,676 B</td><td class="n">&mdash;</td><td class="n">16 B</td><td class="n">42</td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Cortex-M0+</th>
+            <td>LMS verify, 1 level, h=5 w=8</td>
+            <td class="n">15,860 B</td><td class="n">+5,184 B</td><td class="n">1,424 B</td><td class="n">34,151,578</td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Cortex-M0+</th>
+            <td>HSS verify, 2 levels <span class="sub">h=5 w=8 / h=5 w=8 &mdash; RFC 8554 TC1</span></td>
+            <td class="n">16,880 B</td><td class="n">+6,204 B</td><td class="n">1,568 B</td><td class="n">66,399,293</td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Cortex-M0+</th>
+            <td>HSS verify, 2 levels <span class="sub">h=10 w=4 / h=5 w=8 &mdash; RFC 8554 TC2</span></td>
+            <td class="n">16,872 B</td><td class="n">+6,196 B</td><td class="n">1,568 B</td><td class="n">38,711,173</td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Cortex-M4F<span class="sub"><code>thumbv7em-none-eabihf</code></span></th>
+            <td>Harness only, no verification <span class="sub">control</span></td>
+            <td class="n">10,456 B</td><td class="n">&mdash;</td><td class="n">16 B</td><td class="n">47</td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Cortex-M4F</th>
+            <td>LMS verify, 1 level, h=5 w=8</td>
+            <td class="n">15,596 B</td><td class="n">+5,140 B</td><td class="n">1,364 B</td><td class="n">19,273,880</td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Cortex-M4F</th>
+            <td>HSS verify, 2 levels <span class="sub">RFC 8554 TC1</span></td>
+            <td class="n">16,388 B</td><td class="n">+5,932 B</td><td class="n">1,508 B</td><td class="n">37,142,347</td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Cortex-M4F</th>
+            <td>HSS verify, 2 levels <span class="sub">RFC 8554 TC2</span></td>
+            <td class="n">16,388 B</td><td class="n">+5,932 B</td><td class="n">1,508 B</td><td class="n">21,806,433</td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">x86-64<span class="sub"><code>x86_64-unknown-none</code></span></th>
+            <td>Harness only, no verification <span class="sub">control</span></td>
+            <td class="n">8,436 B</td><td class="n">&mdash;</td>
+            <td><span class="pill pending">Not measured</span></td><td><span class="pill pending">Not measured</span></td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">x86-64</th>
+            <td>LMS verify, 1 level, h=5 w=8</td>
+            <td class="n">16,213 B</td><td class="n">+7,777 B</td>
+            <td><span class="pill pending">Not measured</span></td><td><span class="pill pending">Not measured</span></td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">x86-64</th>
+            <td>HSS verify, 2 levels <span class="sub">RFC 8554 TC1</span></td>
+            <td class="n">17,711 B</td><td class="n">+9,275 B</td>
+            <td><span class="pill pending">Not measured</span></td><td><span class="pill pending">Not measured</span></td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">x86-64</th>
+            <td>HSS verify, 2 levels <span class="sub">RFC 8554 TC2</span></td>
+            <td class="n">17,711 B</td><td class="n">+9,275 B</td>
+            <td><span class="pill pending">Not measured</span></td><td><span class="pill pending">Not measured</span></td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="section-lede">The x86-64 rows have flash figures and nothing else because there is no runner for that target: QEMU&rsquo;s <code>-kernel</code> wants a Multiboot-1 32-bit image or a Linux kernel, and the artifact is a 64-bit ELF with neither a Multiboot header nor a long-mode entry stub. The link succeeds, so the sizes are real; nothing ran, so nothing else is reported.</p>
+
+    <h3 style="margin-top:34px">With ML-DSA-44 compiled in</h3>
+    <p class="section-lede">A separate feature set, so a separate control. These &Delta; figures are against the ML-DSA-capable control image on the same target, not against the LMS-only one above.</p>
+
+    <div class="tscroll">
+      <table>
+        <caption>Operation: ML-DSA-44 verify, FIPS 204, via the <code>fips204</code> crate. The LMS and HSS rows also shift by a few hundred bytes when this feature is on; those figures are in <code>bench/RESULTS.md</code>.</caption>
+        <thead>
+          <tr><th scope="col">Target</th><th scope="col">Flash total</th><th scope="col">&Delta; flash</th><th scope="col">Stack high-water</th><th scope="col">Instructions / verify</th><th scope="col">Cycles / verify</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Cortex-M0+</th>
+            <td class="n">26,476 B</td><td class="n">+11,972 B</td>
+            <td><span class="pill pending">Not measured</span><span class="sub">The run timed out after 120 s on a board with 64 KiB of SRAM. Nothing is reported for this row</span></td>
+            <td><span class="pill pending">Not measured</span></td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Cortex-M4F</th>
+            <td class="n">26,452 B</td><td class="n">+12,164 B</td><td class="n">74,492 B</td><td class="n">3,265,304</td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+          <tr>
+            <th scope="row">x86-64</th>
+            <td class="n">25,943 B</td><td class="n">+13,661 B</td>
+            <td><span class="pill pending">Not measured</span></td><td><span class="pill pending">Not measured</span></td>
+            <td><span class="pill pending">Not measured</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note warn">
+      <span class="nt">Read the 74,492 B before you plan around ML-DSA on an MCU</span>
+      <p>That is the stack high-water of one ML-DSA-44 verification on the Cortex-M4F image &mdash; <strong>over 70 KiB of RAM for the duration of the call</strong>, against 1,568 B on the Cortex-M0+ image and 1,508 B on the Cortex-M4F for an HSS verification. It is the figure that decides whether ML-DSA is available to you at all on a part in this class, and it is why the LMS tiers are not a consolation prize.</p>
+      <p>It is also the figure this rig got wrong once. An earlier version reported 6,228 B for the same operation, stable and reproducible, because the optimiser had inlined the verification into the harness and part of the frame was being allocated above the scan ceiling where the watermark could not see it. The operations are now <code>#[inline(never)]</code> behind an optimisation barrier, and every run reports how much stack sits above the ceiling and rejects the row if it exceeds a 1 KiB allowance. <strong>A measurement rig that can be confidently wrong in the flattering direction is worth saying out loud.</strong></p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Table 3</span>
+    <h2>Specification constants</h2>
+    <p class="section-lede">These are not measurements and will never move into Table 1. They are fixed by the standards, and they are the figures you can safely put in a design document today.</p>
+
+    <div class="tscroll">
+      <table>
+        <caption>Sources: RFC 8554 &sect;4.1 Table 1, &sect;5.1 Table 2, &sect;6.1; FIPS 204. <span class="pill spec">Spec constant</span></caption>
+        <thead><tr><th scope="col">Quantity</th><th scope="col">Value</th><th scope="col">Where it comes from</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">LMS public key</th><td class="n">56 B</td><td>4 (LMS type) + 4 (LM-OTS type) + 16 (key identifier) + 32 (root)</td></tr>
+          <tr><th scope="row">HSS public key</th><td class="n">60 B</td><td>4-byte level count + the 56-byte LMS key</td></tr>
+          <tr><th scope="row">Root to burn into OTP</th><td class="n">32 B</td><td>The rest of the key can travel with the image and be checked against it</td></tr>
+          <tr><th scope="row">LM-OTS signature, w=8</th><td class="n">1124 B</td><td><code>4 + 32 &times; (34 + 1)</code></td></tr>
+          <tr><th scope="row">LM-OTS signature, w=4</th><td class="n">2180 B</td><td><code>4 + 32 &times; (67 + 1)</code></td></tr>
+          <tr><th scope="row">LM-OTS signature, w=2</th><td class="n">4292 B</td><td><code>4 + 32 &times; (133 + 1)</code></td></tr>
+          <tr><th scope="row">LM-OTS signature, w=1</th><td class="n">8516 B</td><td><code>4 + 32 &times; (265 + 1)</code></td></tr>
+          <tr><th scope="row">LMS signature, h=5 / w=8</th><td class="n">1292 B</td><td><code>4 + 1124 + 4 + 32 &times; 5</code></td></tr>
+          <tr><th scope="row">LMS signature, h=10 / w=4</th><td class="n">2508 B</td><td><code>4 + 2180 + 4 + 32 &times; 10</code></td></tr>
+          <tr><th scope="row">ML-DSA-44 public key</th><td class="n">1312 B</td><td>FIPS 204</td></tr>
+          <tr><th scope="row">ML-DSA-44 signature</th><td class="n">2420 B</td><td>FIPS 204</td></tr>
+          <tr><th scope="row">Verifier working set<span class="sub">A property of the source, not a measurement</span></th><td>Two SHA-256 states, a 34-byte digit buffer, a few 32-byte values &mdash; 162 B of it in one buffer</td><td>There is no allocator and no <code>alloc</code>. The one-shot entry points ask the caller for nothing; the streaming entry point &mdash; the one meant for hardware &mdash; takes those 162 bytes from the caller instead, the same size for every parameter set RFC 8554 registers. What this costs in stack bytes is in Table&nbsp;2</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Table 4</span>
+    <h2>Not measured &mdash; no figure published</h2>
+    <p class="section-lede">This is the table most vendors would fill in with estimates. It is the reason the other three are worth reading. <strong>Every row below is empty on purpose: there is no number, not a provisional one, not a bracketed one, not one in a footnote.</strong> If you need a figure from this table to make a decision, the honest answer today is that we cannot give you one &mdash; and the second column says what it would take to change that.</p>
+
+    <div class="tscroll">
+      <table>
+        <caption>The status column has one value, because there is only one honest status for an unmeasured quantity. The reasons are the reasons the bench harness itself records in <code>bench/RESULTS.md</code>.</caption>
+        <thead><tr><th scope="col">What</th><th scope="col">Figure published</th><th scope="col">Why not, and what it would take</th><th scope="col">Phase</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Cycles per verification, any target, any operation</th><td><span class="pill pending">None &mdash; not measured</span></td><td>The firmware probes the cycle counter and reads back <code>unavailable</code> on ARMv6-M and <code>0</code> under emulation on ARMv7E-M. QEMU is a functional emulator with no pipeline, wait-state or bus model, so even a non-zero reading would describe the emulator rather than silicon, and the harness refuses it. <strong>Needs a part on a bench.</strong> The instruction counts in Table&nbsp;2 are the figures that do transfer</td><td class="n">2</td></tr>
+          <tr><th scope="row">Wall-clock verify time at 8 / 48 / 120 MHz</th><td><span class="pill pending">None &mdash; not measured</span></td><td>Follows from a cycle count, which does not exist. It will not be computed from the host figure, in either direction, nor from an instruction count multiplied by an assumed cycles-per-instruction this project does not have</td><td class="n">2</td></tr>
+          <tr><th scope="row">Energy per verification</th><td><span class="pill pending">None &mdash; not measured</span></td><td>On a battery or harvester the cost of verified boot is coulombs, not milliseconds, and this cannot be taken from an emulator at all: it needs a current-sense amplifier across the part&rsquo;s core supply rail while the verification runs. The table, the procedure and a test that refuses an entry without a stated basis are already written, at <code>bench/src/energy.rs</code>, with every row reading <em>no hardware on this bench</em></td><td class="n">2</td></tr>
+          <tr><th scope="row">ML-DSA-44 stack and instructions, Cortex-M0+</th><td><span class="pill pending">None &mdash; not measured</span></td><td>The run timed out after 120 s on an emulated board with 64 KiB of SRAM, having got as far as announcing the operation. The flash cost for that target <em>is</em> in Table&nbsp;2; nothing else about it is</td><td class="n">2</td></tr>
+          <tr><th scope="row">Stack and instructions, x86-64 kernel target</th><td><span class="pill pending">None &mdash; not measured</span></td><td>No runner: QEMU&rsquo;s <code>-kernel</code> takes a Multiboot-1 32-bit image or a Linux kernel, and the artifact is a 64-bit ELF with neither a Multiboot header nor a long-mode entry stub. Flash figures are unaffected and are in Table&nbsp;2</td><td class="n">2</td></tr>
+          <tr><th scope="row">Flash and stack on a <em>named part</em>, with its memory map</th><td><span class="pill pending">None &mdash; not measured</span></td><td>Table&nbsp;2 is per instruction set, from a linked image with the bench&rsquo;s own linker script. A figure for <em>your</em> part needs your memory map, your vector table and your boot requirements</td><td class="n">3</td></tr>
+          <tr><th scope="row">Verify time for a 1 MB image streamed from external flash</th><td><span class="pill pending">None &mdash; not measured</span></td><td>The storage geometry and read throughput of a real board &mdash; a board-level figure, not an algorithm one</td><td class="n">2</td></tr>
+          <tr><th scope="row">Cost of moving <code>w</code> from 8 to 4, 2 or 1</th><td><span class="pill pending">None &mdash; not measured</span></td><td>The instruction-count harness run per parameter set. Until then the <code>w</code> dial is described on the tier page but not advised</td><td class="n">2</td></tr>
+          <tr><th scope="row">Anything at all on AVR / the 2 KB tier</th><td><span class="pill pending">None &mdash; no build</span></td><td>AVR is not among the built targets, so there is not even an image to measure. No figure, and none will be published before there is one</td><td class="n">2</td></tr>
+          <tr><th scope="row">Boot-time budget impact, end to end</th><td><span class="pill pending">None &mdash; not measured</span></td><td>Needs a bootable image on a chosen part &mdash; the figure your product requirements actually care about, and the one furthest from existing</td><td class="n">3</td></tr>
+          <tr><th scope="row">Cost of adding a log-inclusion check to the boot path</th><td><span class="pill pending">None &mdash; not implemented</span></td><td>The proof size arithmetic on the <a href="/update-log.html">update log</a> page follows from the structure of a Merkle tree and is labelled there as arithmetic. There is no implementation, so there is no flash or stack figure for it</td><td class="n">5</td></tr>
+          <tr><th scope="row">Timing side-channel analysis</th><td><span class="pill pending">None &mdash; not done</span></td><td>Verification handles only public values, which is the usual reason this is deprioritised. That is not the same as having analysed it, and we are not going to let the first sentence stand in for the second</td><td class="n">&mdash;</td></tr>
+          <tr><th scope="row">Third-party security audit</th><td><span class="pill pending">None &mdash; not commissioned</span></td><td>An external review. The test suite in Table&nbsp;1 is not an audit and is not described as one anywhere on this site</td><td class="n">&mdash;</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note good">
+      <span class="nt">The commitment</span>
+      None of those rows will be filled with an estimate, a host figure divided by a clock ratio, an instruction count multiplied by a guessed cycles-per-instruction, or a number lifted from a paper about a different implementation on a different part. When one is measured it gets a date, a command and a machine, exactly like the rows in Tables 1 and 2 &mdash; and if the measurement is worse than hoped, it gets published at the value it came out at. The rows that moved out of this table since 28 November did so because the harness ran, not because the copy was rewritten.
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Reproduce it</span>
+    <h2>The commands</h2>
+    <p class="section-lede">The source is public at <a href="https://github.com/Blocklechain/blockle-os">github.com/Blocklechain/blockle-os</a>, and this page is <code>web/</code> in the same repository as the harness, so a figure and the command that produced it move in one commit. A clean checkout needs nothing but <code>rustup</code>; the pinned toolchain installs the three bare-metal targets on the first cargo invocation.</p>
+<pre><code><span class="c"># Correctness: the RFC 8554 Appendix F vectors and the negative tests.</span>
+git clone https://github.com/Blocklechain/blockle-os
+cd blockle-os
+
+cargo test --workspace
+cargo test -p pqverify --features mldsa
+
+<span class="c"># The three exhaustive sweeps. 22,448 verifications for every single-bit</span>
+<span class="c"># mutation of the Test Case 1 message and signature, plus the streaming</span>
+<span class="c"># verifier's own sweep over every bit of every signature. Release only.</span>
+cargo test -p pqverify --release -- --ignored
+
+<span class="c"># The no-panic contract, on all four targets. This is the contract,</span>
+<span class="c"># not a style check: if it passes, the panicking constructs are absent.</span>
+make lint
+
+<span class="c"># Builds for Cortex-M0+, Cortex-M4F and the x86-64 kernel target.</span>
+make build-bare
+
+<span class="c"># The hand-written C header, compiled by a C compiler and called through.</span>
+make test-c
+
+<span class="c"># That the compiled accept decision still contains both fault predicates.</span>
+make verify-codegen
+
+<span class="c"># The whole measurement sweep: flash, stack high-water, instruction</span>
+<span class="c"># counts, host throughput. Writes bench/RESULTS.md, which is where</span>
+<span class="c"># every number on this page comes from.</span>
+make -C bench measure
+
+<span class="c"># Subsets of the same sweep, if you only want one column:</span>
+cargo run --release -p blockle-os-bench -- size        <span class="c"># builds, runs nothing</span>
+cargo run --release -p blockle-os-bench -- stack       <span class="c"># the emulated runs</span>
+cargo run --release -p blockle-os-bench -- throughput  <span class="c"># host only</span></code></pre>
+
+    <div class="note">
+      <span class="nt">What a missing tool costs you</span>
+      <p>Nothing beyond <code>rustup</code> is needed for <code>make -C bench measure</code> to produce a <em>correct</em> document, because the failure mode of a missing tool is a stated gap rather than a wrong number. What you get depends on what is installed: without <code>qemu-system-arm</code> the flash columns are still real and the stack and instruction columns read <code>not measured</code>; without a C compiler, <code>pkg-config</code> and QEMU&rsquo;s <code>qemu-plugin.h</code> the stack column is still real and the instruction column reads <code>not measured</code>.</p>
+      <p>The sweep rebuilds the firmware from source each time and discards any run that does not reach its terminating marker, report a successful verification, report that the painted stack window was not exhausted, and identify itself as the operation and target the driver asked for. A discarded run becomes <code>not measured</code>; it never becomes a number.</p>
+    </div>
+
+    <div class="read">
+      <h3 style="margin-top:34px">On the vectors themselves</h3>
+      <p>The six vector files are the two official test cases from RFC 8554 Appendix F, extracted mechanically from the RFC&rsquo;s own text &mdash; the concatenation of the printed field values in document order, with the ASCII-art and comment columns stripped. They are not generated by this implementation and not derived from it. <strong>If a vector fails, the implementation is wrong; the vector is not up for adjustment.</strong></p>
+      <p>The extraction is cross-checked against facts stated elsewhere in the RFC, so a transcription slip would have surfaced rather than becoming a quietly wrong fixture: both messages decode to exact US Constitution excerpts (the Tenth and Ninth Amendments), and every length matches what the parameter sets named in the vectors&rsquo; own typecodes require &mdash; 2,644 bytes for Test Case 1&rsquo;s signature as <code>4 + 1292 + 56 + 1292</code>, and 3,860 for Test Case 2 as <code>4 + 2508 + 56 + 1292</code>. A dropped or duplicated hex line breaks both checks.</p>
+      <p>Between them the two cases exercise h=5 and h=10, w=4 and w=8, both the <code>ls = 0</code> and <code>ls = 4</code> checksum shifts, and both parities of Merkle path step. What they do not cover &mdash; w=1, w=2, and heights 15, 20, 25 &mdash; is <a href="/tiers.html">stated on the tier page</a> rather than hidden, because RFC 8554 publishes no vector for those and a self-generated one would only prove the code agrees with itself.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>BlockleOS &mdash; post-quantum verified boot. A project of <a href="https://blockle.org">Alienbeing&nbsp;LLC</a>.</span>
+    <nav aria-label="Footer">
+      <a href="/">Overview</a>
+      <a href="/tiers.html">What fits where</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/update-log.html">Update log</a>
+      <a href="https://github.com/Blocklechain/blockle-os">Source</a>
+      <a href="mailto:alex@blockle.org">Contact</a>
+    </nav>
+    <p class="fine">Phase 1 of 5 is implemented. Phases 2&ndash;5 are a plan, not a schedule, and not a description of working software. No figure on this site is an estimate: measured numbers name the machine and the command that produced them, specification constants are marked as such, and anything nobody has run says <em>not measured</em>, with no figure next to it.</p>
+  </div>
+</footer>
+
+</body>
+</html>

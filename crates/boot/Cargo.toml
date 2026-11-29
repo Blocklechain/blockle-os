@@ -1,0 +1,80 @@
+[package]
+name = "blockle-boot"
+description = "BlockleOS boot stub: PVH/UEFI entry, self-measurement, ML-DSA attestation record, and the verify-then-jump skeleton."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+
+[lib]
+# A library first, and for the Cortex-M targets still only a library.
+#
+# A `[[bin]]` for thumbv6m-none-eabi needs a linker script describing a specific
+# part's flash and RAM map, and there is no such part chosen yet. A library
+# compiles and type-checks for all three bare-metal targets with no link step,
+# which is what keeps `cargo build --target <each>` meaningful. Phase 3 adds the
+# per-part binaries and their memory maps.
+crate-type = ["rlib"]
+
+# The bootable x86-64 image.
+#
+# `required-features` is doing real work here: without it, every cross build of
+# this crate would try to link a bare-metal binary, and a link needs the linker
+# script in `link/` plus `-C relocation-model=static`. With it,
+# `cargo build -p blockle-boot --target <any>` still just type-checks the
+# library, and only `make -C crates/boot image` — which supplies those flags —
+# builds something that boots. See `Makefile`.
+[[bin]]
+name = "blockle-boot-pvh"
+path = "src/bin/pvh_stub.rs"
+required-features = ["pvh-stub"]
+
+[dependencies]
+pqverify = { workspace = true }
+
+# The measurement hash. Same crate and version as the verifier core's, so a
+# BlockleOS build has one SHA-256 implementation in it and not two.
+sha2 = { workspace = true }
+
+# ML-DSA signing for the attestation path.
+#
+# `pqverify` is verify-only by design and will stay that way, so the signer has
+# to come from somewhere; this is the same `fips204` crate and major version the
+# chain and `pqverify` already use. Optional, because the Cortex-M0+ profile
+# this crate also serves has neither the RAM for ML-DSA nor any reason to sign.
+fips204 = { workspace = true, optional = true, features = ["ml-dsa-44"] }
+
+# On bare metal, force sha2's portable software implementation.
+#
+# Same two reasons as `pqverify`: `x86_64-unknown-none` is built `-mmx,-sse,
+# +soft-float` and sha2's SHA-NI backend is written in SIMD vectors that LLVM
+# cannot legalise without SSE, and the dispatching backends do runtime CPU
+# detection — executing CPUID before the platform is initialised, to pick
+# between code paths only one of which was ever tested on the device.
+[target.'cfg(target_os = "none")'.dependencies]
+sha2 = { workspace = true, features = ["force-soft"] }
+
+[features]
+default = []
+
+# ML-DSA verification in `pqverify`. Needed to check an attestation; not enough
+# to produce one.
+mldsa = ["pqverify/mldsa"]
+
+# The attestation path: derive an ML-DSA-44 identity, sign a measurement, and
+# verify it back through `pqverify`. Pulls in `fips204`.
+attest = ["mldsa", "dep:fips204"]
+
+# QEMU's `isa-debug-exit` device, so a boot can end with an exit status a shell
+# can read. Separate from `pvh-stub` so that it is impossible to ship a hardware
+# image containing a path that writes to an I/O port because a test wanted an
+# exit code.
+qemu-exit = []
+
+# Everything the bootable QEMU image needs.
+pvh-stub = ["attest", "qemu-exit"]
+
+[package.metadata.docs.rs]
+all-features = true

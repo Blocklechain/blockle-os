@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Roadmap — BlockleOS</title>
+<meta name="description" content="Five phases of BlockleOS, with what exists today stated plainly. Phase 1 — the verifier core — is implemented and tested. Phases 2 through 5 are a plan, not a schedule.">
+<link rel="canonical" href="https://os.blockle.org/roadmap.html">
+<meta name="theme-color" content="#07090c">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Roadmap — BlockleOS">
+<meta property="og:description" content="Phase 1 is implemented. Phases 2–5 are the intended shape, written down so the scaffolding has somewhere to go.">
+<meta property="og:url" content="https://os.blockle.org/roadmap.html">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="7" y="7" width="18" height="18" rx="3.5" fill="#10141b" stroke="#7aa2f7" stroke-width="1.6"/><g stroke="#2b3545" stroke-width="2" stroke-linecap="round"><path d="M11 4v3M16 4v3M21 4v3M11 25v3M16 25v3M21 25v3"/><path d="M4 11h3M4 16h3M4 21h3M25 11h3M25 16h3M25 21h3"/></g><path d="M11.6 16.3l2.9 2.9 5.9-5.9" fill="none" stroke="#45d1a0" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Blockle<span class="os">OS</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/">Overview</a>
+      <a href="/tiers.html">What fits where</a>
+      <a href="/measured.html">Measured numbers</a>
+      <a href="/roadmap.html" aria-current="page">Roadmap</a>
+      <a href="/update-log.html">Update log</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero">
+  <div class="wrap">
+    <span class="eyebrow">Five phases</span>
+    <h1>Phase 1 is implemented. The other four are a plan</h1>
+    <p class="lede">Phases 2 to 5 are written down so the scaffolding has somewhere to go. They are the intended shape of the work &mdash; <strong>not a schedule, and not a description of working software</strong>. Nothing on this page describes a date, because we do not have dates to give you and an invented one is worse than none.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">First, without the roadmap framing</span>
+    <h2>What exists today, in one paragraph</h2>
+    <div class="read">
+      <p>There is a verifier core: LMS and HSS per RFC 8554, plus an ML-DSA-44 wrapper over the <code>fips204</code> crate behind an off-by-default feature. It is <code>no_std</code> with no <code>alloc</code>, it has no panicking paths &mdash; enforced as denied lints on four targets rather than by review &mdash; and it passes both official RFC 8554 Appendix F vectors plus 22,448 exhaustive single-bit mutation rejections. There is a C ABI with a hand-written header, compiled by a real C compiler under <code>-Werror</code> and called through, including the streaming entry point. There is a measurement harness that refuses to print figures it has not measured, and it has measured flash cost, stack high-water and instructions per verification on freestanding Cortex-M and x86-64 images.</p>
+      <p><strong>That is the whole of it.</strong> No part selected. <strong>Nothing has run on a microcontroller</strong> &mdash; the Cortex-M figures were taken under emulation, and no cycle, wall-clock or energy figure exists on any part. No product bootloader. No kernel. No update log. The <a href="/measured.html">measured numbers</a> page is the long form of the same statement.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">The phases</span>
+    <h2>One through five</h2>
+
+    <div class="phase done" style="margin-top:30px">
+      <div class="phase-head">
+        <span class="ph">Phase 1</span>
+        <h3>Verifier core</h3>
+        <span class="pill measured">Done</span>
+      </div>
+      <p>One verifier that every later phase and the microcontroller firmware-security product both link against. LMS/HSS and ML-DSA, <code>no_std</code>, no <code>alloc</code>, no panicking paths, C ABI. The reason it is one crate and not three is that a verifier is the component you least want duplicated per tier.</p>
+      <dl>
+        <dt>Crates</dt><dd><code>pqverify</code>, <code>pqverify-ffi</code>, <code>bench</code></dd>
+        <dt>Evidence</dt><dd>RFC 8554 Appendix F Test Cases 1 and 2 pass, as HSS and decomposed into the single-tree LMS vectors they contain. 22,448 of 22,448 single-bit mutations rejected. Zero no-panic lint violations across all four targets. Builds for <code>thumbv6m-none-eabi</code>, <code>thumbv7em-none-eabihf</code> and <code>x86_64-unknown-none</code>, with and without ML-DSA. All of it <a href="/measured.html">itemised with the commands</a>.</dd>
+        <dt>Was red</dt><dd>On 28 November two build-harness targets did not pass: the C smoke test, over a 6-versus-8 argument mismatch on <code>pqverify_hss_verify_streaming</code>, and the wider <code>make lint</code> gate, over four unused parameters in the ML-DSA path. Both were published as failing rather than left out, both have been fixed, and both pass on a re-run. The history stays <a href="/measured.html">on the measured numbers page</a>.</dd>
+        <dt>Not done</dt><dd>No third-party audit. <strong>No execution on any microcontroller</strong> &mdash; the Cortex-M measurements were taken under emulation, and cycles, wall-clock time and energy are not measured anywhere. ML-DSA-44 is behind a feature flag, and with it off the C ABI reports <code>PQV_NOT_COMPILED_IN</code> for that scheme rather than pretending to work.</dd>
+      </dl>
+    </div>
+
+    <div class="phase">
+      <div class="phase-head">
+        <span class="ph">Phase 2</span>
+        <h3>Microcontroller verified boot</h3>
+        <span class="pill pending">Stub</span>
+      </div>
+      <p>This is the product. A vendor&rsquo;s existing C bootloader links <code>libpqverify.a</code>, checks the image against a root in OTP, and refuses to run anything that does not verify. Per-part linker scripts, the streaming-from-flash path wired end to end, and &mdash; the part that matters commercially &mdash; <strong>flash and RAM figures for a named part on a real bench</strong>, together with the cycle and energy figures that an emulator cannot produce.</p>
+      <dl>
+        <dt>Exists</dt><dd>The <code>authorize()</code> decision point, the reset-vector and UEFI entry conventions, and the bench&rsquo;s own freestanding Cortex-M images &mdash; which link, run under QEMU, and watermark their own stack. That is where the flash, stack and instruction figures on the <a href="/measured.html">measured numbers</a> page come from.</dd>
+        <dt>Does not exist</dt><dd>No vendor bootloader links this yet, and nothing has booted on a part. No part has been chosen, so there are no per-part linker scripts &mdash; and a linker script for an unselected part would be decoration.</dd>
+        <dt>Why it is per-part</dt><dd>A memory map, a flash geometry and a stack watermark are properties of a board, not of an algorithm. Presenting this phase as generic would be a sales claim.</dd>
+      </dl>
+    </div>
+
+    <div class="phase">
+      <div class="phase-head">
+        <span class="ph">Phase 3</span>
+        <h3>Bootable image</h3>
+        <span class="pill pending">Stub</span>
+      </div>
+      <p>A real signed image for one chosen microcontroller and one x86-64 UEFI loader. Memory maps, vector tables, and the chain of trust terminating in a root held in OTP or mask ROM &mdash; the point at which &ldquo;flash cost&rdquo; stops being a figure for an instruction set and becomes a figure for <em>your</em> part, with your memory map in it.</p>
+      <dl>
+        <dt>Exists</dt><dd><code>arch.rs</code> assembles the two entry conventions. There is also an x86-64 boot image that does boot under QEMU, measures itself, and checks that digest against the host&rsquo;s digest of the same ELF &mdash; <code>make -C crates/boot verify</code>. It is a demonstration on an emulated x86-64 machine, not a product bootloader and not a microcontroller.</dd>
+        <dt>Does not exist</dt><dd>Everything else on this card: no chosen part, no memory map, no root in OTP, no UEFI loader.</dd>
+      </dl>
+    </div>
+
+    <div class="phase">
+      <div class="phase-head">
+        <span class="ph">Phase 4</span>
+        <h3>Kernel</h3>
+        <span class="pill muted">Not started</span>
+      </div>
+      <p>BlockleOS proper on <code>x86_64-unknown-none</code>: post-quantum verified module and driver loading, with the Phase 1 verifier as the gate. This is the tier where RAM stops being the constraint, so it is where <code>--features mldsa</code> becomes the normal configuration rather than the exception.</p>
+      <dl>
+        <dt>Status</dt><dd>Not started. There is no kernel crate.</dd>
+      </dl>
+    </div>
+
+    <div class="phase">
+      <div class="phase-head">
+        <span class="ph">Phase 5</span>
+        <h3>Tamper-evident public update log</h3>
+        <span class="pill muted">Not started</span>
+      </div>
+      <p>An append-only public log of every image a vendor signs, with a periodically published root, so that &ldquo;what is this unit running, and was that build ever published to anyone else&rdquo; becomes a checkable claim rather than a row in a database somebody has write access to. A device checks a Merkle inclusion proof using the SHA-256 it already needs for LMS, so it adds no new cryptographic code to the component you cannot patch.</p>
+      <dl>
+        <dt>Status</dt><dd>Design only. <a href="/update-log.html">The design is written up</a> so it can be argued with before it is built. No part of it is running.</dd>
+      </dl>
+    </div>
+
+    <div class="note">
+      <span class="nt">The dependency arrow runs one way</span>
+      Later phases consume the verifier and never modify it. If a phase turns out to need the verifier changed, that is a change to Phase 1 at Phase 1&rsquo;s test bar &mdash; four-target lint, the RFC vectors, the exhaustive mutation sweep &mdash; and not a convenience patch to unblock a demo. This is the only structural rule in the project and it exists because the verifier is the one component that ends up in silicon you cannot recall.
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">What Phase 2 needs from you</span>
+    <h2>The five inputs that turn &ldquo;pending&rdquo; into numbers</h2>
+    <p class="section-lede">If you are scoping a design now, these are the things that make a real measurement possible. They are also, not coincidentally, the design-review questions worth settling regardless of who supplies your verifier.</p>
+
+    <ol class="flow">
+      <li>
+        <h3>The part</h3>
+        <p>Manufacturer and specific MCU. This determines the linker script, the flash geometry, whether QEMU can model it, and whether the answer is LMS-only or LMS-and-ML-DSA.</p>
+      </li>
+      <li>
+        <h3>The RAM and flash you can give the boot path</h3>
+        <p>Not the part&rsquo;s total &mdash; the budget the boot path is allowed, after your bootloader&rsquo;s own needs. This is the number that decides whether tier C can run ML-DSA in practice or only on paper.</p>
+      </li>
+      <li>
+        <h3>Where the root key can live</h3>
+        <p>Mask ROM, OTP fuses, or a lockable flash region. The authoritative value is 32 bytes, so this is usually a smaller ask than teams expect &mdash; but it has to be somewhere that is write-protected before the unit leaves the line, or the whole exercise is theatre.</p>
+      </li>
+      <li>
+        <h3>Release cadence across the service life</h3>
+        <p>Production releases, plus field trials, plus per-customer variants, plus the ones you burn on a mistake, with margin. This picks the tree height, and <strong>the tree height cannot be raised after the root is committed</strong>. It is the one parameter where getting it wrong is expensive rather than inconvenient.</p>
+      </li>
+      <li>
+        <h3>Whether the image streams from internal or external flash</h3>
+        <p>LMS consumes a signature strictly in order, so an image can be hashed a page at a time and never held in RAM. Whether that is worth the complexity on your board depends on your read throughput against your clock &mdash; which is the measurement that also settles which way to turn the Winternitz <code>w</code> dial.</p>
+      </li>
+    </ol>
+
+    <div class="cta">
+      <h2>Send those five</h2>
+      <p>Then the conversation starts at the parameter set rather than at the pitch, and the pending rows on the <a href="/measured.html">measured numbers</a> page have a route to becoming figures with a date and a command on them.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="mailto:alex@blockle.org?subject=BlockleOS%20Phase%202%20%E2%80%94%20part%20details">alex@blockle.org</a>
+        <a class="btn btn-ghost" href="/tiers.html">Check the tier first</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>BlockleOS &mdash; post-quantum verified boot. A project of <a href="https://blockle.org">Alienbeing&nbsp;LLC</a>.</span>
+    <nav aria-label="Footer">
+      <a href="/">Overview</a>
+      <a href="/tiers.html">What fits where</a>
+      <a href="/measured.html">Measured numbers</a>
+      <a href="/update-log.html">Update log</a>
+      <a href="https://github.com/Blocklechain/blockle-os">Source</a>
+      <a href="mailto:alex@blockle.org">Contact</a>
+    </nav>
+    <p class="fine">Phase 1 of 5 is implemented. Phases 2&ndash;5 are a plan, not a schedule, and not a description of working software. No figure on this site is an estimate: measured numbers name the machine and the command that produced them, specification constants are marked as such, and anything nobody has run says <em>not measured</em>, with no figure next to it.</p>
+  </div>
+</footer>
+
+</body>
+</html>

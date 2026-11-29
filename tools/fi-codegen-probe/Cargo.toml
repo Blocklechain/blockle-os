@@ -1,0 +1,31 @@
+# The codegen probe for `pqverify::fi`.
+#
+# Deliberately NOT a member of the root workspace: it is `no_std` with its own
+# `#[panic_handler]`, which cannot coexist with a host `cargo build --workspace`,
+# and it has to be built with exactly the shipped release profile for the check
+# to mean anything. `tools/verify_fi_codegen.py` builds it per target.
+[package]
+name = "fi-codegen-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+# `staticlib` rather than `rlib`: the check reads real object code and its
+# relocations, which an rlib of generic/inlineable functions does not contain.
+crate-type = ["staticlib"]
+
+[dependencies]
+pqverify = { path = "../../crates/pqverify" }
+
+# Must match the root workspace's [profile.release] exactly. If that profile
+# changes, change this with it — a probe built at a different optimisation level
+# proves nothing about the shipped binary.
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = "s"
+overflow-checks = true
+
+[workspace]

@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BlockleOS — post-quantum verified boot for long-lived devices</title>
+<meta name="description" content="Your product ships for fifteen years. Your signing algorithm doesn't. BlockleOS is a no_std, no-alloc, no-panic post-quantum signature verifier for the firmware update path — LMS/HSS per RFC 8554 and ML-DSA per FIPS 204, building today for Cortex-M0+, Cortex-M4F and x86-64.">
+<link rel="canonical" href="https://os.blockle.org/">
+<meta name="theme-color" content="#07090c">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:title" content="BlockleOS — post-quantum verified boot for long-lived devices">
+<meta property="og:description" content="The firmware update path is the one component you can't fix with a firmware update. It is the thing that applies them. So it has to be migrated first.">
+<meta property="og:url" content="https://os.blockle.org/">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="7" y="7" width="18" height="18" rx="3.5" fill="#10141b" stroke="#7aa2f7" stroke-width="1.6"/><g stroke="#2b3545" stroke-width="2" stroke-linecap="round"><path d="M11 4v3M16 4v3M21 4v3M11 25v3M16 25v3M21 25v3"/><path d="M4 11h3M4 16h3M4 21h3M25 11h3M25 16h3M25 21h3"/></g><path d="M11.6 16.3l2.9 2.9 5.9-5.9" fill="none" stroke="#45d1a0" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Blockle<span class="os">OS</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/" aria-current="page">Overview</a>
+      <a href="/tiers.html">What fits where</a>
+      <a href="/measured.html">Measured numbers</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/update-log.html">Update log</a>
+    </nav>
+  </div>
+</header>
+
+<div class="phase-strip">
+  <strong>Phase 1 of 5 is implemented.</strong> The verifier core is built and tested. Everything downstream of it is a plan — <a href="/roadmap.html">stated phase by phase</a>.
+</div>
+
+<main id="main">
+
+<section class="hero">
+  <div class="wrap">
+    <span class="eyebrow">Post-quantum verified boot</span>
+    <h1>Your product ships for fifteen years. Your signing algorithm doesn&rsquo;t.</h1>
+    <p class="lede">The firmware update path is the one component you cannot fix with a firmware update &mdash; <strong>it is the thing that applies them</strong>. So it is the part that has to be migrated first, not last. BlockleOS is the verifier that goes in that path: hash-based signatures, no heap, no panicking paths, building today for a Cortex-M0+.</p>
+    <div class="hero-cta">
+      <a class="btn btn-primary" href="/tiers.html">Does it fit my part?</a>
+      <a class="btn btn-ghost" href="/measured.html">See the measured numbers</a>
+    </div>
+
+    <dl class="receipts">
+      <div>
+        <dt>RFC 8554 vectors</dt>
+        <dd class="ok">Both pass<small>Appendix F Test Case 1 and 2, as HSS and as inner LMS</small></dd>
+      </div>
+      <div>
+        <dt>Mutation sweep</dt>
+        <dd class="ok">22,448 rejected<small>Every single-bit flip of the TC1 message and signature. Exhaustive, not sampled</small></dd>
+      </div>
+      <div>
+        <dt>Targets building</dt>
+        <dd class="ok">M0+ &middot; M4F &middot; x86-64<small>Plus the same three with ML-DSA compiled in</small></dd>
+      </div>
+      <div>
+        <dt>MCU cycles &amp; energy</dt>
+        <dd class="pend">Not measured<small>Flash, stack and instruction counts are measured per target. Cycles and energy need a part on a bench, and we don&rsquo;t estimate those</small></dd>
+      </div>
+    </dl>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">The problem you already have</span>
+    <h2>The deployment window is longer than the algorithm&rsquo;s remaining life</h2>
+    <div class="read">
+      <p>A controller in a cabinet. A revenue meter on a pole. A charger in a car park. You sign the firmware with ECDSA P-256, you burn the public key into OTP, and the unit goes into the field. Your support contract says someone will still be pushing updates to it in 2041.</p>
+      <p>Nothing about that requires a cryptographically relevant quantum computer to exist today. It requires one to exist <em>once</em>, inside the deployment window, while the fleet is still taking updates. The horizon that matters is not when the machine arrives &mdash; it is how long you are contractually obliged to keep patching, and how long after production you can still change what the bootloader is willing to accept.</p>
+      <p>For most of the parts in this category, the honest answer to the second question is: you can&rsquo;t.</p>
+    </div>
+
+    <h3 style="margin-top:34px">What the standards bodies have already written down</h3>
+    <ul class="plain">
+      <li><b>NIST SP 800-208</b> approves the stateful hash-based schemes &mdash; LMS/HSS and XMSS/XMSS<sup>MT</sup> &mdash; for exactly this use. It is the reason an LMS signature is a defensible answer to a procurement questionnaire and not a research choice.</li>
+      <li><b>CNSA 2.0</b> names LMS and XMSS as the approved algorithms for software and firmware signing, and places firmware signing early in its transition sequence rather than at the end. That ordering is not arbitrary; it is the same argument this page makes.</li>
+      <li><b>NIST IR 8547</b> (initial public draft) sets out the wider transition away from today&rsquo;s elliptic-curve and RSA signatures, with deprecation and disallowed dates inside the service life of hardware being designed right now.</li>
+    </ul>
+    <div class="note warn">
+      <span class="nt">Check the current revision</span>
+      Dates in draft documents move, and CNSA&rsquo;s timeline has been revised before. Read the current text for the dates that bind your sector &mdash; we are not going to paraphrase a schedule at you. The direction of travel has not changed in either document, and the direction is what affects a part you are choosing this quarter.
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Why this component, first</span>
+    <h2>The update path has no fallback, because it <em>is</em> the fallback</h2>
+    <p class="section-lede">Every other cryptographic decision in your product can be fixed later by an update. This one cannot, and that asymmetry is the entire reason to deal with it ahead of the rest.</p>
+
+    <div class="cards c3">
+      <article class="card">
+        <span class="n">01</span>
+        <h3>It cannot be patched over the air</h3>
+        <p>A verifier that does not understand the new algorithm cannot be taught the new algorithm &mdash; not through the channel it guards, because it would have to accept an unverifiable image to do it. The bootstrap is circular, and it closes at the factory.</p>
+      </article>
+      <article class="card">
+        <span class="n">02</span>
+        <h3>On many parts it isn&rsquo;t writable at all</h3>
+        <p>The root of trust lives in mask ROM, in OTP, or in a flash region you lock before shipping &mdash; which is the correct design. The consequence is that whatever key and algorithm you commit at production is what verifies firmware for the life of the part.</p>
+      </article>
+      <article class="card">
+        <span class="n">03</span>
+        <h3>Everything else can wait</h3>
+        <p>Device TLS can be renegotiated. A cloud API can be versioned. An application-level key can be rotated &mdash; by an update, if the update path still works. Migrating the update path first is what buys you the option to migrate anything else later.</p>
+      </article>
+    </div>
+
+    <div class="note">
+      <span class="nt">The question that follows</span>
+      So the live question is not &ldquo;when do we adopt post-quantum signatures&rdquo;. It is <strong>&ldquo;what are we willing to burn into the next production run&rdquo;</strong> &mdash; and that one has a date on it already, because it is your next tape-out or your next bill of materials freeze.
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Engineering constraints</span>
+    <h2>A panic in a bootloader is an RMA</h2>
+    <div class="read">
+      <p>A verifier that aborts on malformed input does not fail safe on a device with no console and no operator. It fails into a brick, and a brick is a truck roll, a warranty claim, and in a metering or medical context a reportable event.</p>
+      <p>So the verifier core has no panicking paths, and that is enforced by the compiler rather than by code review. These lints are denied in the crate root:</p>
+    </div>
+<pre><code><span class="c">// crates/pqverify/src/lib.rs</span>
+<span class="k">#![no_std]</span>
+<span class="k">#![forbid(unsafe_code)]</span>
+<span class="k">#![deny(</span>clippy::unwrap_used, clippy::expect_used,
+        clippy::indexing_slicing, clippy::panic<span class="k">)]</span>
+<span class="k">#![deny(</span>clippy::arithmetic_side_effects, clippy::integer_division,
+        clippy::unreachable, clippy::todo, clippy::unimplemented,
+        clippy::as_conversions<span class="k">)]</span></code></pre>
+    <div class="read">
+      <p><code>make lint</code> runs clippy with those denied across all four targets, so the no-panic contract is a build gate, not a convention. If it passes there is no <code>unwrap</code>, no <code>expect</code>, no <code>panic!</code>, no slice index that can run off the end, and no unchecked arithmetic anywhere in the verifier. Every byte range in the parser goes through a single helper built on <code>checked_add</code> and <code>slice::get</code>. <code>overflow-checks</code> is left on in the release profile too, so an arithmetic mistake becomes a returned error rather than a silent wraparound in the field.</p>
+      <p>There is no <code>alloc</code> either &mdash; not &ldquo;we try not to allocate&rdquo;, but there is no allocator and no <code>extern crate alloc</code> to reach for. The verifier holds at most two SHA-256 states and a handful of 32-byte values live at once. The one-shot entry points ask the caller for nothing; the streaming entry point &mdash; the one meant for hardware, where the image arrives a flash page at a time &mdash; takes its working memory from the caller instead: <strong>162 bytes</strong>, the same for every parameter set RFC 8554 registers, with the C streaming API additionally taking a chunk buffer of the caller&rsquo;s chosen size (32 bytes or more). This code does not get to decide how much RAM your product can spare.</p>
+    </div>
+    <div class="note warn">
+      <span class="nt">What that is, and what it is not</span>
+      <p>Those lints report <strong>zero violations</strong> on all four targets. But everything above is a property of the source, checked by the compiler &mdash; <strong>it is not a measurement of anything on a part.</strong> The stack high-water mark has been measured, by the firmware itself, under emulation: 1,568 B on the Cortex-M0+ image and 1,508 B on the Cortex-M4F, for one HSS verification of RFC 8554 Test Case 1. That is a real maximum for that code and input, and it was taken in an emulator rather than on silicon, which is how the <a href="/measured.html">measured numbers</a> page labels it. <strong>Cycles and energy are not measured at all, on any target.</strong></p>
+      <p>Two build-harness gates were red on 28 November, for reasons unconnected to the no-panic contract; both have since been fixed and both pass. The red statuses and what happened to them are <a href="/measured.html">on that page</a> rather than deleted.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">What fits where</span>
+    <h2>Two algorithms, four tiers, and one row that says no</h2>
+    <p class="section-lede">The useful question is whether it runs on your part. Short version below; the reasoning, the specification constants and the gaps are on the <a href="/tiers.html">full tier page</a>.</p>
+
+    <div class="tscroll">
+      <table>
+        <caption>Summary. &ldquo;Builds today&rdquo; means the verifier compiles for that Rust target &mdash; which is not the same as having run on silicon, and nothing here has run on silicon. Flash, stack and instruction counts have been measured on the linked images and under emulation; see <a href="/measured.html">measured numbers</a>.</caption>
+        <thead>
+          <tr><th scope="col">Tier</th><th scope="col">Typical RAM</th><th scope="col">LMS / HSS</th><th scope="col">ML-DSA-44</th><th scope="col">Builds today</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">8-bit &amp; tiny<span class="sub">ATmega328P class</span></th>
+            <td class="n">~2 KB</td>
+            <td><span class="pill spec">Design target</span><span class="sub">An argument from the algorithm&rsquo;s own size constants. Nothing has been built or measured for this tier</span></td>
+            <td><span class="pill nofit">Does not fit</span><span class="sub">The public key alone exceeds total RAM</span></td>
+            <td><span class="pill pending">No AVR build yet</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Cortex-M0 / M0+<span class="sub">STM32L0, SAMD21 class</span></th>
+            <td class="n">8&ndash;32 KB</td>
+            <td><span class="pill measured">Yes</span></td>
+            <td><span class="pill nofit">Does not fit</span><span class="sub">1312-byte key on the stack before any arithmetic</span></td>
+            <td><span class="pill measured">thumbv6m-none-eabi</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Cortex-M4 / M7, RISC-V MCU<span class="sub">STM32F4, nRF52 class</span></th>
+            <td class="n">64&ndash;512 KB</td>
+            <td><span class="pill measured">Yes</span></td>
+            <td><span class="pill measured">74,492 B of stack</span><span class="sub">Measured under emulation. More than a 64 KB part has in total, so this is per-part</span></td>
+            <td><span class="pill measured">thumbv7em-none-eabihf</span></td>
+          </tr>
+          <tr>
+            <th scope="row">Application processor / kernel<span class="sub">Linux gateway, x86-64</span></th>
+            <td class="n">MB and up</td>
+            <td><span class="pill measured">Yes</span></td>
+            <td><span class="pill measured">Yes &mdash; expected config</span></td>
+            <td><span class="pill measured">x86_64-unknown-none</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note">
+      <span class="nt">Why there are two algorithms at all</span>
+      ML-DSA-44&rsquo;s public key is 1312 bytes. An ATmega328P has 2048 bytes of RAM in total &mdash; so the key alone is roughly two-thirds of the part, before the signature, before the verifier&rsquo;s working state, before your application. That is not a tuning problem with a clever answer; there is no arrangement of ML-DSA that fits, because the key does not fit. <strong>LMS exists for that tier, and that is why NIST approved it separately.</strong> It is not a weaker fallback for people who couldn&rsquo;t afford the real thing.
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Scope, deliberately</span>
+    <h2>Verify only. There is no signer here, and there won&rsquo;t be</h2>
+    <div class="read">
+      <p>LMS is a <em>stateful</em> scheme. Each one-time key may be used exactly once, and reusing a leaf index leaks enough material to forge a signature on a message you never approved. That makes signing a problem of durable, monotonic, never-rolled-back state &mdash; which belongs in an HSM-backed service with an audit trail and a tested restore procedure. It does not belong in a bootloader, and it does not belong in this crate.</p>
+      <p>There is no key generation, no signing and no RNG in the verifier core. The entire attack surface on the device is: parse a public key, parse a signature, hash a message, compare 32 bytes.</p>
+      <p>This is worth saying plainly before you scope a programme around LMS: <strong>the hard part of your project will be the signing service&rsquo;s state management, not the device code.</strong> Backups that restore an older leaf counter, two signers racing, a disaster-recovery drill that replays a key &mdash; those are the failure modes, and they are operational rather than cryptographic. Plan for them in the design review rather than discovering them in an incident. ML-DSA is stateless and has none of this, which is a genuine argument for using it on the tiers where it fits.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">The honest part</span>
+    <h2>What this is not, today</h2>
+    <p class="section-lede">If you are evaluating this for a design, these are the things you would otherwise have to extract from us in a call.</p>
+    <ul class="plain">
+      <li><b>No third-party audit.</b> Not commissioned, not scheduled. The test suite is described in full on the <a href="/measured.html">measured numbers</a> page so you can judge its coverage yourself, but an internal test suite is not an audit and we are not going to call it one.</li>
+      <li><b>Nothing has run on a microcontroller.</b> Flash cost comes from linked images, and stack high-water and instructions per verification were measured by the firmware itself under QEMU. <strong>Not one cycle count, wall-clock time or energy figure exists on any part</strong>, because an emulator models none of those, and the harness prints <code>not measured</code> rather than converting the figures it does have into the ones it does not.</li>
+      <li><b>No bootable image for a microcontroller.</b> There are no per-part linker scripts, because no part has been chosen &mdash; and a linker script for a part nobody selected would be decoration. The bench&rsquo;s own Cortex-M images exist to be measured, not to boot a product.</li>
+      <li><b>No AVR build.</b> The 2 KB tier is the reason LMS is in this project at all, but AVR is not among the built targets. The bottom row of the tier table is an argument from the algorithm&rsquo;s own size constants, not from a compiled artifact, and it is labelled that way.</li>
+      <li><b>Five parameter choices have no official vector.</b> Winternitz <code>w = 1</code> and <code>w = 2</code>, and tree heights 15, 20 and 25, are implemented but RFC 8554 publishes no test case for them, so they are not covered by vector tests. Nor is every <em>pairing</em> of a covered height with a covered width: the two published cases fix h=5 with w=8 and h=10 with w=4, and nothing else. That gap is real and it is not papered over with a self-generated vector.</li>
+      <li><b>No timing side-channel analysis.</b> Verification handles only public values &mdash; public key, message, signature &mdash; so there is no secret for a timing channel to leak. That is the standard reason this is deprioritised, and it is not the same as having analysed it.</li>
+      <li><b>No tagged release to pin.</b> The verifier core is MIT OR Apache-2.0 and the source is public at <a href="https://github.com/Blocklechain/blockle-os">github.com/Blocklechain/blockle-os</a>, but there is no tag: integration today means building from a checkout rather than depending on a version. The signing service is deliberately not in the same repository as the verifier &mdash; it is self-hosted and separate, because the thing that holds keys and leaf-counter state should not be sitting next to the thing you are asking a customer to review.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="cta">
+      <h2>If you are scoping a part now</h2>
+      <p>Phase 2 &mdash; a bootloader that actually refuses unsigned firmware on real hardware &mdash; is per-part work: a linker script, a memory map, the flash geometry, and a stack watermark. It is not generic and it would be dishonest to present it as generic.</p>
+      <p>The specific inputs that turn the pending rows into measurements are: <strong>the MCU</strong>; <strong>the RAM and flash you can give the boot path</strong>; <strong>where the root key can live</strong> (mask ROM, OTP, or lockable flash); <strong>your release cadence across the product&rsquo;s service life</strong>, which is what picks the tree height you can never raise afterwards; and <strong>whether the image streams from internal or external flash</strong>.</p>
+      <p>Send those five and the conversation can start at the parameter set instead of at the pitch.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="mailto:alex@blockle.org?subject=BlockleOS%20%E2%80%94%20part%20evaluation">alex@blockle.org</a>
+        <a class="btn btn-ghost" href="/roadmap.html">Read the roadmap first</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>BlockleOS &mdash; post-quantum verified boot. A project of <a href="https://blockle.org">Alienbeing&nbsp;LLC</a>.</span>
+    <nav aria-label="Footer">
+      <a href="/tiers.html">What fits where</a>
+      <a href="/measured.html">Measured numbers</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/update-log.html">Update log</a>
+      <a href="https://github.com/Blocklechain/blockle-os">Source</a>
+      <a href="mailto:alex@blockle.org">Contact</a>
+    </nav>
+    <p class="fine">Phase 1 of 5 is implemented. Phases 2&ndash;5 are a plan, not a schedule, and not a description of working software. No figure on this site is an estimate: measured numbers name the machine and the command that produced them, specification constants are marked as such, and anything nobody has run says <em>not measured</em>, with no figure next to it.</p>
+  </div>
+</footer>
+
+</body>
+</html>

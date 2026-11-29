@@ -1,0 +1,43 @@
+# Build output. The bare `target/` form matches at any depth, which covers the
+# nested cargo workspaces under bench/ as well as the root's.
+target/
+
+# Linked firmware and host binaries. The bench and the C example both link
+# their own images; none of them is anybody's source of truth, and each
+# directory's Makefile regenerates them. (`examples/c/.gitignore` also pins its
+# own build/ directory, deliberately — belt and braces.)
+#
+# Note what is NOT ignored: `*.bin`. The RFC 8554 Appendix F test vectors are
+# .bin files and are the one kind of binary this repository must keep.
+*.elf
+*.map
+
+# The codegen probe is its own workspace, so its target/ and lockfile are not
+# covered by the root's. `make verify-codegen` regenerates both.
+tools/fi-codegen-probe/target/
+tools/fi-codegen-probe/Cargo.lock
+
+# The C ABI smoke test's binary lands in target/, but a stray local build of it
+# should not be committed either.
+abi_smoke
+*.o
+*.a
+*.so
+*.dylib
+
+# Signing material must never be here. This repository is the VERIFY half of
+# BlockleOS; keys and signing state belong in the separate, private signer.
+# These patterns are a backstop, not a policy — the policy is that there is no
+# signing code in this tree to need them.
+*.pem
+*.key
+*.p12
+*.prv
+lms-state*
+
+# Editor and OS droppings.
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/

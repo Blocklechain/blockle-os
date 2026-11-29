@@ -1,0 +1,25 @@
+# Pinned, not floating.
+#
+# BlockleOS produces a bootloader and a kernel. For those, "it built on my
+# machine with whatever stable was current" is not a build description — a
+# codegen change between compiler releases can move stack usage or code size
+# enough to matter on a part with 8 KB of RAM, and a verified-boot ROM needs to
+# be reproducible from its source years later. So the channel is a version.
+#
+# Nothing here requires nightly. The verifier core is stable Rust: no
+# `build-std`, no unstable features, no inline-asm beyond what stabilised long
+# ago. If a future phase needs nightly (custom target JSON, say), it should take
+# that on as a deliberate, documented cost rather than inheriting it here.
+#
+# `targets` is what makes a clean checkout work: rustup installs these three on
+# the first cargo invocation in this directory, so `make build-all` does not
+# need a separate setup step.
+[toolchain]
+channel = "1.98.1"
+components = ["rustfmt", "clippy"]
+targets = [
+    "thumbv6m-none-eabi",     # Cortex-M0/M0+ — the small-microcontroller floor
+    "thumbv7em-none-eabihf",  # Cortex-M4F  — the mainstream MCU target
+    "x86_64-unknown-none",    # the BlockleOS kernel target
+]
+profile = "minimal"

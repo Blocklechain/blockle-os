@@ -1,0 +1,69 @@
+# On-target measurement firmware for the BlockleOS verifier.
+#
+# This is its own workspace (note the bare `[workspace]` table below) on
+# purpose. It is a no_std, no_main, linker-script-bearing firmware image, and
+# putting it in the parent workspace would mean `cargo build --workspace` at the
+# root tried to link a bare-metal image for the host and failed. The host-side
+# measurement driver in ../src builds this with an explicit --manifest-path.
+[workspace]
+
+[package]
+name = "bench-fw"
+description = "Bare-metal harness that paints its own stack, runs one verify operation, and reports the high-water mark over semihosting. Measurement only — not a product image."
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+# The thing under measurement. Path, not version: the number has to describe
+# the verifier in this checkout, not whatever is on crates.io.
+pqverify = { path = "../../crates/pqverify" }
+
+[features]
+default = []
+# Compiles the ML-DSA path in. Separate feature so the size table can report
+# the flash cost of ML-DSA as a difference rather than an assertion.
+#
+# Maps to `pqverify/mldsa-44` specifically, not to the crate's umbrella `mldsa`
+# feature which turns on all three FIPS 204 tiers. The measured operation is an
+# ML-DSA-44 verification, so the flash delta has to be ML-DSA-44's and not also
+# carry the 65 and 87 verifiers that this image never calls.
+mldsa = ["pqverify/mldsa-44"]
+
+# One binary per measured operation. This is what makes a per-operation
+# `.text` delta possible: `fw-baseline` runs the identical harness with no
+# verification in it, so (fw-X .text) - (fw-baseline .text) is the flash cost of
+# operation X and nothing else.
+[[bin]]
+name = "fw-baseline"
+path = "src/bin/baseline.rs"
+
+[[bin]]
+name = "fw-hss-tc1"
+path = "src/bin/hss_tc1.rs"
+
+[[bin]]
+name = "fw-hss-tc2"
+path = "src/bin/hss_tc2.rs"
+
+[[bin]]
+name = "fw-lms-tc1-inner"
+path = "src/bin/lms_tc1_inner.rs"
+
+[[bin]]
+name = "fw-mldsa44"
+path = "src/bin/mldsa44.rs"
+required-features = ["mldsa"]
+
+# Deliberately identical to the root workspace's [profile.release], including
+# `overflow-checks = true`. A size or stack number measured under a different
+# profile than the one that ships is a number about a build nobody runs.
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = "s"
+overflow-checks = true
+debug = true          # DWARF only; does not reach FLASH, and `strip` is off so
+strip = false         # the driver can read the marker symbols out of the ELF.

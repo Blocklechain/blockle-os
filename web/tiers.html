@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>What fits where — BlockleOS</title>
+<meta name="description" content="Which parts can run LMS, which can run ML-DSA, and the honest statement that ML-DSA does not fit a 2 KB part — with the specification constants from RFC 8554 and FIPS 204 that make that true.">
+<link rel="canonical" href="https://os.blockle.org/tiers.html">
+<meta name="theme-color" content="#07090c">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="article">
+<meta property="og:title" content="What fits where — BlockleOS">
+<meta property="og:description" content="Four tiers by RAM, two algorithms, and one row that honestly says no.">
+<meta property="og:url" content="https://os.blockle.org/tiers.html">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="7" y="7" width="18" height="18" rx="3.5" fill="#10141b" stroke="#7aa2f7" stroke-width="1.6"/><g stroke="#2b3545" stroke-width="2" stroke-linecap="round"><path d="M11 4v3M16 4v3M21 4v3M11 25v3M16 25v3M21 25v3"/><path d="M4 11h3M4 16h3M4 21h3M25 11h3M25 16h3M25 21h3"/></g><path d="M11.6 16.3l2.9 2.9 5.9-5.9" fill="none" stroke="#45d1a0" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Blockle<span class="os">OS</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/">Overview</a>
+      <a href="/tiers.html" aria-current="page">What fits where</a>
+      <a href="/measured.html">Measured numbers</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/update-log.html">Update log</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero">
+  <div class="wrap">
+    <span class="eyebrow">Tier table</span>
+    <h1>Four tiers, two algorithms, and one row that says no</h1>
+    <p class="lede">The question a VP of engineering actually has is whether it runs on the part already in the schematic. Here is the answer by tier, with the arithmetic that makes it true and the gaps marked where they are.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="tscroll">
+      <table>
+        <caption>Sizes in this table are specification constants from RFC 8554 and FIPS 204 &mdash; fixed by the algorithms, not measured by us. <strong>&ldquo;Builds today&rdquo; means the verifier compiles for that Rust target.</strong> It has not run on silicon; flash, stack and instruction counts come from linked images and from runs under emulation, and cycles and energy are not measured at all &mdash; see <a href="/measured.html">measured numbers</a>.</caption>
+        <thead>
+          <tr>
+            <th scope="col">Tier</th>
+            <th scope="col">Typical RAM</th>
+            <th scope="col">LMS / HSS<br><span class="sub">RFC 8554</span></th>
+            <th scope="col">ML-DSA-44<br><span class="sub">FIPS 204</span></th>
+            <th scope="col">Builds today</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">A &mdash; 8-bit and tiny<span class="sub">ATmega328P, small PIC, low-end MSP430</span></th>
+            <td class="n">~2 KB<span class="sub">32 KB flash</span></td>
+            <td><span class="pill spec">Design target</span><span class="sub">56-byte key, SHA-256 only, signature streams from flash. An argument from the specification constants &mdash; nothing has been built or measured for this tier</span></td>
+            <td><span class="pill nofit">Does not fit</span><span class="sub">1312-byte key against 2048 bytes of total RAM</span></td>
+            <td><span class="pill pending">No AVR build</span><span class="sub">Honest gap, not a claim</span></td>
+          </tr>
+          <tr>
+            <th scope="row">B &mdash; Cortex-M0 / M0+<span class="sub">STM32L0, SAMD21, nRF51 class</span></th>
+            <td class="n">8&ndash;32 KB<span class="sub">32&ndash;256 KB flash</span></td>
+            <td><span class="pill measured">Yes</span><span class="sub">The target the no-alloc constraint was written for</span></td>
+            <td><span class="pill nofit">Does not fit</span><span class="sub">The key alone is a sixth of RAM, before any arithmetic</span></td>
+            <td><span class="pill measured">thumbv6m-none-eabi</span></td>
+          </tr>
+          <tr>
+            <th scope="row">C &mdash; Cortex-M4 / M7, RISC-V MCU<span class="sub">STM32F4, nRF52, ESP32 class</span></th>
+            <td class="n">64&ndash;512 KB<span class="sub">256 KB&ndash;2 MB flash</span></td>
+            <td><span class="pill measured">Yes</span><span class="sub">Still the cheaper option on cycles and flash</span></td>
+            <td><span class="pill measured">74,492 B of stack</span><span class="sub">Measured under emulation, per verification. That is more than the <em>total</em> RAM of a 64 KB part, so this is a per-part question and not a tier-wide yes</span></td>
+            <td><span class="pill measured">thumbv7em-none-eabihf</span></td>
+          </tr>
+          <tr>
+            <th scope="row">D &mdash; Application processor / kernel<span class="sub">Linux gateway, x86-64, Cortex-A</span></th>
+            <td class="n">MB and up</td>
+            <td><span class="pill measured">Yes</span></td>
+            <td><span class="pill measured">Yes &mdash; expected config</span><span class="sub">Where <code>--features mldsa</code> is the normal build</span></td>
+            <td><span class="pill measured">x86_64-unknown-none</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <ul class="legend">
+      <li><span class="pill measured">Measured / verified</span> A command was run and this is what it printed.</li>
+      <li><span class="pill spec">Spec constant</span> Fixed by RFC 8554 or FIPS 204. Not our number to measure.</li>
+      <li><span class="pill pending">Not measured</span> Nobody has run it. No figure is published at all.</li>
+      <li><span class="pill nofit">Does not fit</span> Ruled out by the algorithm&rsquo;s own sizes, not by preference.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">The honest statement</span>
+    <h2>ML-DSA does not fit the bottom tier. That is why LMS exists</h2>
+    <div class="read">
+      <p>ML-DSA-44 has a 1312-byte public key and a 2420-byte signature. An ATmega328P has <strong>2048 bytes of RAM in total</strong>. The public key alone is roughly two-thirds of the entire part &mdash; before the signature, before the verifier&rsquo;s working state, before the C stack, before a single variable belonging to your application.</p>
+      <p>This is not a tuning problem waiting for a cleverer implementation. There is no arrangement of ML-DSA verification that fits that part, because <em>the key does not fit</em>, and verification cannot proceed without the key. Streaming the key from flash does not rescue it either: ML-DSA verification needs the key unpacked into NTT domain, which means the expanded form resident, not consumed in order.</p>
+      <p>The implementation makes it concrete rather than theoretical. <code>fips204</code>&rsquo;s <code>SerDes::try_from_bytes</code> takes the public key <em>by value</em> as a <code>[u8; 1312]</code>, so 1312 bytes land on the stack before any arithmetic happens at all. On a Cortex-M0+ with 8 KB that is a sixth of RAM spent on a function argument.</p>
+      <p>So LMS is not a weaker fallback for people who could not afford the real thing. <strong>It is the hash-based scheme that exists precisely for this constraint</strong>, and the reason NIST approved it separately in SP 800-208 rather than folding everything into the lattice schemes. LMS verification needs SHA-256 and nothing else: no NTT, no rejection sampling, no modular arithmetic, no constant-time table lookups. It holds a few hundred bytes of state, and it consumes the signature strictly in order, so a multi-megabyte image can be hashed a flash page at a time and never held in RAM.</p>
+    </div>
+
+    <div class="note design">
+      <span class="nt">The division of labour</span>
+      In BlockleOS, <strong>LMS is the default path and ML-DSA is opt-in.</strong> On tiers A and B, LMS is the only option. On tier C it is the cheaper one. On tier D, where RAM stops being the constraint, <code>--features mldsa</code> is the expected configuration &mdash; that is what lets a kernel verify artifacts signed with the lattice scheme as well as the hash-based one. One verifier crate, one C ABI, the algorithm chosen by a feature flag rather than by a different codebase per tier.
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">Specification constants</span>
+    <h2>Side by side</h2>
+    <div class="tscroll">
+      <table>
+        <caption>Sources: RFC 8554 &sect;4.1 Table 1 (LM-OTS), &sect;5.1 Table 2 (LMS), &sect;6.1 (HSS encoding); FIPS 204 (ML-DSA-44). <span class="pill spec">Spec constant</span> throughout &mdash; none of these are measurements, and none of them can change without changing the standard.</caption>
+        <thead>
+          <tr>
+            <th scope="col"></th>
+            <th scope="col">LMS H5 / W8<span class="sub">the small-device default</span></th>
+            <th scope="col">LMS H10 / W4</th>
+            <th scope="col">ML-DSA-44</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Public key</th><td class="n">56 B</td><td class="n">56 B</td><td class="n">1312 B</td></tr>
+          <tr><th scope="row">Public key, as HSS<span class="sub">4-byte level count + LMS key</span></th><td class="n">60 B</td><td class="n">60 B</td><td class="n">&mdash;</td></tr>
+          <tr><th scope="row">Signature</th><td class="n">1292 B</td><td class="n">2508 B</td><td class="n">2420 B</td></tr>
+          <tr><th scope="row">Primitives needed on device</th><td>SHA-256</td><td>SHA-256</td><td>NTT, rejection sampling, modular arithmetic</td></tr>
+          <tr><th scope="row">Signature consumable in order<span class="sub">i.e. streams from flash</span></th><td>Yes</td><td>Yes</td><td>No &mdash; key expanded and resident</td></tr>
+          <tr><th scope="row">One-time keys per tree</th><td class="n">32</td><td class="n">1,024</td><td>n/a &mdash; stateless</td></tr>
+          <tr><th scope="row">Signer must keep monotonic state</th><td>Yes</td><td>Yes</td><td>No</td></tr>
+          <tr><th scope="row">NIST approval</th><td>SP 800-208</td><td>SP 800-208</td><td>FIPS 204</td></tr>
+          <tr><th scope="row">Covered by an official test vector</th><td><span class="pill measured">Yes &mdash; RFC 8554 TC1</span></td><td><span class="pill measured">Yes &mdash; RFC 8554 TC2</span></td><td><span class="pill muted">Round-trip tests only</span><span class="sub">We do not reimplement it; <code>fips204</code> does the work</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <span class="kicker">The decision you cannot revisit</span>
+    <h2>Tree height is a release-count budget for the life of the product</h2>
+    <div class="read">
+      <p>An LMS tree of height <code>h</code> contains 2<sup><code>h</code></sup> one-time keys, and that is the total number of images that root will ever be able to sign. You pick it before the root goes into OTP, and you cannot raise it afterwards &mdash; which makes it the one parameter worth arguing about in a design review.</p>
+      <p>Count honestly: production releases, plus field-trial builds, plus per-customer variants, plus the ones you burn on a mistake, across a fifteen-year support window, with margin. Teams underestimate this because they count shipping releases and forget the rest.</p>
+    </div>
+
+    <div class="tscroll">
+      <table>
+        <caption>Signature sizes computed from the RFC 8554 encoding: LMS signature = 4 + LM-OTS signature + 4 + 32<code>h</code>; HSS adds 4 bytes and, per extra level, one LMS signature plus a 56-byte public key. <span class="pill spec">Spec constant</span></caption>
+        <thead>
+          <tr>
+            <th scope="col">Configuration</th>
+            <th scope="col">Images it can sign</th>
+            <th scope="col">Signature size</th>
+            <th scope="col">LMS verifications on device</th>
+            <th scope="col">Official vector</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">LMS h=5, w=8</th><td class="n">32</td><td class="n">1292 B</td><td class="n">1</td><td><span class="pill measured">Yes</span></td></tr>
+          <tr><th scope="row">LMS h=10, w=8</th><td class="n">1,024</td><td class="n">1452 B</td><td class="n">1</td><td><span class="pill pending">Not this pair</span><span class="sub">TC2 covers h=10, but at w=4. No published vector uses h=10 with w=8</span></td></tr>
+          <tr><th scope="row">LMS h=15, w=8</th><td class="n">32,768</td><td class="n">1612 B</td><td class="n">1</td><td><span class="pill pending">None published</span></td></tr>
+          <tr><th scope="row">LMS h=20, w=8</th><td class="n">1,048,576</td><td class="n">1772 B</td><td class="n">1</td><td><span class="pill pending">None published</span></td></tr>
+          <tr><th scope="row">LMS h=25, w=8</th><td class="n">33,554,432</td><td class="n">1932 B</td><td class="n">1</td><td><span class="pill pending">None published</span></td></tr>
+          <tr><th scope="row">HSS, 2 levels of h=5, w=8<span class="sub">the shape of RFC 8554 Test Case 1</span></th><td class="n">1,024</td><td class="n">2644 B</td><td class="n">2</td><td><span class="pill measured">Yes</span></td></tr>
+          <tr><th scope="row">HSS, 2 levels of h=10, w=8</th><td class="n">1,048,576</td><td class="n">2964 B</td><td class="n">2</td><td><span class="pill pending">Shape not published</span><span class="sub">Both constituent trees are covered</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note warn">
+      <span class="nt">A real gap, stated once</span>
+      Heights 15, 20 and 25, and Winternitz <code>w = 1</code> and <code>w = 2</code>, are implemented but RFC 8554 publishes no test vector for them. They are therefore <strong>not covered by vector tests</strong>, only by the encoding and negative tests. The same is true of every <em>combination</em> the two published cases do not pin down: between them they fix h=5 with w=8 and h=10 with w=4, so a configuration such as h=10 with w=8 has its height and its width each exercised somewhere, and that pairing exercised nowhere. We will not generate our own vector and present it as coverage &mdash; a vector produced by the implementation it is testing proves that the code agrees with itself.
+    </div>
+
+    <div class="read">
+      <h3 style="margin-top:34px">Why you might choose HSS over one tall tree</h3>
+      <p>A single h=20 tree and two stacked h=10 trees both give you 2<sup>20</sup> signatures. The difference is on the signer, not the device: generating a single h=20 tree means computing a million leaves up front and keeping the tree available, whereas HSS lets the lower tree be generated on demand and discarded. If your signing service is an HSM with a modest working set, that matters.</p>
+      <p>The device pays for it: each extra HSS level is one more LMS verification and one more public key to parse, and about 1.4 KB more signature to read. For a part where boot time is in your product requirements, that is a trade to make deliberately. <strong>A one-level HSS key is the normal issuance for a small device.</strong></p>
+
+      <h3 style="margin-top:34px">The other dial: Winternitz <code>w</code></h3>
+      <p><code>w</code> trades signature bytes against hash invocations, and it is a surprisingly wide range:</p>
+      <ul class="bul">
+        <li><code>w = 8</code> &mdash; 34 hash chains, 1124-byte LM-OTS signature. Smallest signature, most SHA-256 work.</li>
+        <li><code>w = 4</code> &mdash; 67 chains, 2180 bytes.</li>
+        <li><code>w = 2</code> &mdash; 133 chains, 4292 bytes.</li>
+        <li><code>w = 1</code> &mdash; 265 chains, 8516 bytes. Largest signature, least hashing.</li>
+      </ul>
+      <p>On a part where the signature streams out of external flash and cycles are the scarce resource, moving from <code>w = 8</code> towards <code>w = 1</code> buys boot time with bytes. Which direction is right for your board depends on your flash read throughput against your clock &mdash; and <strong>that is a measurement nobody has made yet</strong>. We are not going to tell you which way to turn it from a laptop benchmark.</p>
+
+      <h3 style="margin-top:34px">What you actually have to burn into the part</h3>
+      <p>The authoritative value is a <strong>32-byte root</strong>. The verifier exposes <code>recompute_root</code> for exactly this case: the public key travels with the image as untrusted data, the verifier recomputes the root from the signature, and the bootloader compares the result against the root held in OTP or mask ROM. Changing anything in the key &mdash; the identifier, the typecodes, the parameter set &mdash; changes the recomputed root, so the comparison catches it.</p>
+      <p>Thirty-two bytes of fuses, not 1312. You should still pin the parameter set you expect rather than accepting whatever the image declares, as defence in depth and to keep boot time predictable.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="cta">
+      <h2>Next</h2>
+      <p>The <a href="/measured.html">measured numbers</a> page lists every figure that has been measured, every one that is a specification constant, and every one that is not measured at all. The flash cost, stack high-water and instructions per verification for the tier you are evaluating are in Table&nbsp;2 there; the cycles, wall-clock time and energy for your part are in the not-measured table, blank, with the reason next to them.</p>
+      <p>If your part is in tier A or B and you want the bottom row to stop saying &ldquo;no AVR build&rdquo;, that is Phase 2 work and it starts with naming the part: <a href="mailto:alex@blockle.org?subject=BlockleOS%20%E2%80%94%20tier%20question">alex@blockle.org</a>.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>BlockleOS &mdash; post-quantum verified boot. A project of <a href="https://blockle.org">Alienbeing&nbsp;LLC</a>.</span>
+    <nav aria-label="Footer">
+      <a href="/">Overview</a>
+      <a href="/measured.html">Measured numbers</a>
+      <a href="/roadmap.html">Roadmap</a>
+      <a href="/update-log.html">Update log</a>
+      <a href="https://github.com/Blocklechain/blockle-os">Source</a>
+      <a href="mailto:alex@blockle.org">Contact</a>
+    </nav>
+    <p class="fine">Phase 1 of 5 is implemented. Phases 2&ndash;5 are a plan, not a schedule, and not a description of working software. No figure on this site is an estimate: measured numbers name the machine and the command that produced them, specification constants are marked as such, and anything nobody has run says <em>not measured</em>, with no figure next to it.</p>
+  </div>
+</footer>
+
+</body>
+</html>
