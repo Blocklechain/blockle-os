@@ -1,0 +1,104 @@
+# CI for BlockleOS.
+#
+# This repository sells checkability. Every "builds", "passes" and measured
+# number in the README was, until this file existed, a local `make` on one
+# macOS/aarch64 laptop — which is exactly the kind of claim a product-security
+# team is right to discount. This runs the same commands on a machine nobody
+# here owns, on a different OS and a different architecture, on every push.
+#
+# What it establishes: the verifier and the integration layer build and pass
+# their own suites on x86-64 Linux as well as aarch64 macOS, from a clean
+# checkout, with a pinned toolchain.
+#
+# What it does NOT establish, and no amount of CI could: that any of this runs
+# on a microcontroller. There is no board here. The hardware claims in the
+# README are still unmade.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # A dependency that fails to fetch should fail the build, not silently retry
+  # into a different result.
+  CARGO_NET_RETRY: 2
+
+jobs:
+  verifier:
+    name: verifier core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two architectures and two operating systems. The point of the second
+        # one is disagreement: if a measured figure or a codegen check differs
+        # between them, that is a finding, not noise.
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins the channel AND the three bare-metal targets,
+      # so rustup installs them on the first cargo invocation. No toolchain is
+      # named here on purpose — naming one would let the two drift apart.
+      - name: Show the pinned toolchain
+        run: |
+          rustc --version
+          cargo --version
+          rustup target list --installed
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: verifier-${{ matrix.os }}
+
+      - name: make ci
+        run: make ci
+
+  integration:
+    name: integration layer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the cross-compiler and Python tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi
+          # kconfiglib parses MCUboot's and our own Kconfig; the rest are
+          # imgtool's dependencies. imgtool itself is not installed from PyPI —
+          # the harness runs the one inside the pinned MCUboot clone, so the
+          # images are signed by the same tool a real integrator would use.
+          python3 -m pip install --upgrade pip
+          python3 -m pip install kconfiglib cryptography click cbor2 intelhex pyyaml
+          arm-none-eabi-gcc --version | head -1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: integration
+
+      - name: Install cbindgen
+        run: cargo install cbindgen --locked
+
+      # The verifier has to exist before the glue can link against it: psa,
+      # zephyr and mcuboot all link a libpqverify.a built by cargo.
+      - name: make -C integration ci
+        run: make -C integration ci
+
+      - name: Fail if the header check silently skipped
+        run: |
+          # check-header.sh exits 0 when cbindgen is missing, by design, so a
+          # C-only contributor is not blocked. In CI that leniency would turn a
+          # real drift into a green tick, so here it is an error.
+          if make -C integration rot 2>&1 | grep -q "SKIPPED: cbindgen"; then
+            echo "::error::cbindgen was not available, so the generated header was never checked"
+            exit 1
+          fi

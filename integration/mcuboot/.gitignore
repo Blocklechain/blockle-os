@@ -1,0 +1,8 @@
+# `make apply` clones MCUboot here and `make test` builds into it. Everything
+# under build/ is reproducible from the patch and the pinned revision, so none
+# of it is committed.
+build/
+
+# Python bytecode from running tools/lms_ref.py directly.
+__pycache__/
+*.pyc

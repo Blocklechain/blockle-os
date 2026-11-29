@@ -1,0 +1,149 @@
+# cbindgen configuration for include/blockle_rot.h.
+#
+# The header is GENERATED AND CHECKED IN, for the same two reasons
+# crates/pqverify-ffi gives:
+#
+# * Generated, because a hand-written header is a second declaration of the
+#   same ABI that nothing checks. That bug presents itself as a C caller
+#   passing arguments in the wrong order and getting a plausible status code —
+#   and here, where the C side also *implements* half the ABI, as a port whose
+#   program() takes its arguments transposed.
+# * Checked in, because the point of this crate is that a vendor's board
+#   support package does not have to install a Rust toolchain.
+#
+# Regenerate with tools/gen-header.sh. tools/check-header.sh fails if the
+# checked-in copy has drifted.
+
+language = "C"
+header = """
+/*
+ * blockle_rot.h — C ABI for BlockleOS anti-rollback and root-of-trust
+ * provisioning.
+ *
+ * GENERATED FILE. Produced by cbindgen from integration/rot/blockle-rot-ffi/src/.
+ * Do not edit: regenerate with tools/gen-header.sh. The Rust source is the
+ * single declaration of this ABI; this file is a view of it.
+ *
+ * What this solves. A perfect signature verifier does not give you verified
+ * boot, because a valid OLD signed image is still a valid signature. Two
+ * things have to exist outside the verifier:
+ *
+ *   1. a monotonic security counter, in memory the running firmware cannot
+ *      rewrite, checked before the signature result is acted on;
+ *   2. a root public key whose integrity is anchored in that same memory —
+ *      its SHA-256 digest in OTP, the key itself in flash, compared at boot.
+ *
+ * This header is both. It is also two-way: a board port IMPLEMENTS
+ * brot_otp_ops (four functions over the part's OTP controller) and CALLS
+ * everything else.
+ *
+ * Properties a caller may rely on:
+ *   - No allocation. No malloc, no static scratch pool, no context to leak.
+ *   - No global or thread-local state is written by any function.
+ *   - No pointer passed in is retained past the call.
+ *   - A NULL pointer where one is required is BROT_NULL_POINTER, not a crash.
+ *   - No panic reaches C.
+ *   - Status codes occupy -32 and below, so they cannot be confused with
+ *     pqverify's, which occupy -1 to -31.
+ *
+ * Decisions cross this ABI as brot_verdict — two complementary 32-bit words —
+ * and not as int. A verified-boot decision that crosses a boundary as a single
+ * bit is a single bit, and a glitch that flips it flips the decision.
+ *
+ * Link against libblockle_rot.a (staticlib) or libblockle_rot.so / .dylib
+ * (cdylib). See PORTING.md for what a vendor has to write, and MCUBOOT.md for
+ * the mapping onto MCUboot's bootutil/security_cnt.h.
+ *
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+"""
+include_guard = "BLOCKLE_ROT_H"
+cpp_compat = true
+documentation = true
+documentation_style = "c"
+documentation_length = "full"
+# no_includes drops cbindgen's default list, which contains <stdlib.h> — a
+# HOSTED header. C11 section 4 guarantees a freestanding implementation only
+# float.h, iso646.h, limits.h, stdalign.h, stdarg.h, stdbool.h, stddef.h,
+# stdint.h and stdnoreturn.h, and a bare-metal ARM toolchain without newlib has
+# no stdlib.h at all. size_t comes from stddef.h and the fixed-width types from
+# stdint.h; nothing else is needed.
+no_includes = true
+sys_includes = ["stddef.h", "stdint.h"]
+line_length = 88
+tab_width = 4
+style = "both"
+
+# usize is the length of a buffer in memory, which in C is size_t.
+usize_is_size_t = true
+
+[parse]
+parse_deps = false
+
+[export]
+item_types = ["constants", "enums", "structs", "unions", "typedefs", "opaque", "functions"]
+prefix = ""
+
+# cbindgen only exports a type if an exported function mentions it. Every entry
+# point returns `int`, not `BrotStatus`, because that is the right C ABI for a
+# status code — so without this list the status enum, the three classification
+# enums and the four ops function-pointer typedefs would be missing from the
+# header, and those are the types a port cannot do without.
+include = [
+    "BrotStatus",
+    "BrotBackendClass",
+    "BrotRegion",
+    "BrotVerdictState",
+    "BrotSlotState",
+    "BrotKeyKind",
+    "BrotReadFn",
+    "BrotProgramFn",
+    "BrotIsLockedFn",
+    "BrotLockFn",
+    "BrotEntropyFn",
+    "BrotVerifyFn",
+    "BrotResolveEntryFn",
+]
+
+[export.rename]
+# Rust type names are PascalCase; C type names in this project are lower_snake,
+# matching the brot_ prefix on everything else a C caller sees.
+"BrotStatus" = "brot_status"
+"BrotBackendClass" = "brot_backend_class"
+"BrotRegion" = "brot_region"
+"BrotVerdictState" = "brot_verdict_state"
+"BrotSlotState" = "brot_slot_state"
+"BrotKeyKind" = "brot_key_kind"
+"BrotVerdict" = "brot_verdict"
+"BrotOtpOps" = "brot_otp_ops"
+"BrotDevice" = "brot_device"
+"BrotLayoutInfo" = "brot_layout_info"
+"BrotCounterReading" = "brot_counter_reading"
+"BrotRollbackInfo" = "brot_rollback_info"
+"BrotSlotInfo" = "brot_slot_info"
+"BrotBootAuthorization" = "brot_boot_authorization"
+"BrotAbiSizes" = "brot_abi_sizes"
+"BrotReadFn" = "brot_read_fn"
+"BrotProgramFn" = "brot_program_fn"
+"BrotIsLockedFn" = "brot_is_locked_fn"
+"BrotLockFn" = "brot_lock_fn"
+"BrotEntropyFn" = "brot_entropy_fn"
+"BrotVerifyFn" = "brot_verify_fn"
+"BrotResolveEntryFn" = "brot_resolve_entry_fn"
+
+[enum]
+# BrotOk -> BROT_OK, BrotRollback -> BROT_ROLLBACK. The Rust variants carry the
+# Brot prefix precisely so this transformation lands on the names a C caller
+# expects, rather than dropping a bare OK and ROLLBACK into the global
+# namespace.
+rename_variants = "ScreamingSnakeCase"
+prefix_with_name = false
+derive_helper_methods = false
+
+[fn]
+args = "auto"
+sort_by = "None"
+
+[const]
+allow_static_const = false
+allow_constexpr = false

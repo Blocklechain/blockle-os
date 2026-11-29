@@ -1,0 +1,37 @@
+sample:
+  name: pqverify post-quantum signature verification
+  description: >
+    Verify an RFC 8554 (LMS/HSS) signature with pqverify and print the result,
+    including the cases that must be rejected.
+
+# Twister finds Zephyr modules through the west manifest. This module's
+# zephyr/module.yml is at integration/zephyr inside the blockle-os repository
+# rather than at its root, so a `twister` run needs the module on the module
+# path — either a root-level zephyr/module.yml (four lines; see ../../README.md)
+# or extra_args below pointing at an absolute path, which cannot be written here
+# because it is different on every machine.
+#
+# A plain `west build` needs no manifest entry at all:
+#   west build -b qemu_cortex_m0 . -- -DZEPHYR_EXTRA_MODULES=<abs>/integration/zephyr
+tests:
+  sample.pqverify.verify_signature:
+    tags:
+      - crypto
+      - security
+    # qemu targets need no hardware. nrf52840dk is the Cortex-M4F counterpart
+    # and the common development board for this class of part.
+    platform_allow:
+      - qemu_cortex_m0
+      - qemu_cortex_m3
+      - nrf52840dk/nrf52840
+    integration_platforms:
+      - qemu_cortex_m0
+    harness: console
+    harness_config:
+      type: one_line
+      # The sample prints its own verdict, and prints it only if every case —
+      # including the three that have to fail — behaved as documented. Matching
+      # "0 failures" rather than "PASSED" means a sample that silently stopped
+      # running cases cannot pass this check.
+      regex:
+        - "PASSED \\([0-9]+ cases, 0 failures\\)"

@@ -1,0 +1,330 @@
+# pqverify — post-quantum signature verification, as a Zephyr module.
+#
+# Two kinds of symbol live below, and the difference matters because it decides
+# what each one can honestly claim to save:
+#
+#   * Symbols that change the Cargo command line, and therefore change which
+#     code is in libpqverify.a. CONFIG_PQVERIFY_MLDSA_44 and
+#     CONFIG_PQVERIFY_SELFTEST are the only two. These move flash.
+#
+#   * Symbols that change this module's own C glue, and therefore change which
+#     inputs the device will accept. The LMS parameter-set options are these.
+#     They do NOT remove verifier code — see "LMS parameter-set policy" below
+#     for why, and for what they do buy instead.
+#
+# No help text in this file states a size, a time or a stack figure that did not
+# come out of bench/ on a machine in this repository. Where a figure is quoted,
+# the row it came from is named.
+
+menuconfig PQVERIFY
+	bool "pqverify post-quantum signature verification"
+	help
+	  Link libpqverify.a — LMS and HSS signature verification per RFC 8554
+	  and NIST SP 800-208, optionally ML-DSA per FIPS 204 — into the
+	  application, and expose the C API in pqverify.h plus this module's
+	  glue in pqverify/zephyr.h.
+
+	  Verification only. There is no key generation and no signing in the
+	  library. LMS is a stateful scheme whose signing state belongs in an
+	  HSM, not on a device.
+
+	  The library is Rust, compiled to a static archive by Cargo and linked
+	  as a prebuilt library. A Rust toolchain is therefore a build-time
+	  requirement unless CONFIG_PQVERIFY_PREBUILT is used to point at an
+	  archive someone else built. Zephyr's own Rust support is not involved;
+	  see integration/zephyr/README.md for why.
+
+if PQVERIFY
+
+comment "Where libpqverify.a comes from"
+
+choice PQVERIFY_ARCHIVE_SOURCE
+	prompt "Static archive source"
+	default PQVERIFY_CARGO
+	help
+	  The module links a static archive. Either Cargo produces it during the
+	  CMake configure step, or you supply one.
+
+config PQVERIFY_CARGO
+	bool "Build it with Cargo during CMake configure"
+	help
+	  Run `cargo build --release -p pqverify-ffi --target <triple>` while
+	  CMake configures, where <triple> is derived from the board's
+	  architecture and FPU configuration, and link the resulting archive.
+
+	  Requires `cargo` on PATH and the Rust target installed
+	  (`rustup target add <triple>`). The build fails at configure time with
+	  the exact command to run if either is missing, which is a better place
+	  to find out than the link step.
+
+	  Cargo runs at configure time, not build time, because the archive has
+	  to exist before CMake can import it as a static library. The
+	  consequence is honest and worth knowing: editing the Rust sources and
+	  re-running `west build` picks the change up (the archive is a link
+	  dependency and Cargo reruns), but a change that alters the Cargo
+	  command line itself needs `west build -t pristine` or a fresh
+	  `cmake` run.
+
+config PQVERIFY_PREBUILT
+	bool "Link an archive I already have"
+	help
+	  Link the archive at CONFIG_PQVERIFY_PREBUILT_PATH and run no Rust
+	  toolchain at all. This is the route for a CI system that builds the
+	  archive in a separate job, and for a firmware team that does not want
+	  a Rust toolchain in its build image.
+
+	  Nothing checks that the archive was built for this board's
+	  architecture. Linking a thumbv7em archive into a Cortex-M0+ image
+	  produces instructions the part cannot execute, and the linker will
+	  not always say so.
+
+endchoice
+
+config PQVERIFY_PREBUILT_PATH
+	string "Path to libpqverify.a"
+	depends on PQVERIFY_PREBUILT
+	help
+	  Absolute path to the archive, or a path relative to the application
+	  source directory.
+
+config PQVERIFY_CARGO_TARGET
+	string "Rust target triple override"
+	depends on PQVERIFY_CARGO
+	default ""
+	help
+	  Leave empty to let the module derive the triple from the board. The
+	  derivation covers Cortex-M0/M0+/M1/M23 (thumbv6m-none-eabi),
+	  Cortex-M3/M4/M7/M33 with and without a hardware float ABI, and x86-64.
+
+	  Set it explicitly for an architecture the derivation does not cover —
+	  RISC-V, ARM64, Xtensa, ARC. Those triples are not built or tested
+	  anywhere in this repository, so the module will configure them and
+	  publish no evidence about them.
+
+config PQVERIFY_CARGO_MANIFEST_DIR
+	string "Path to the blockle-os checkout"
+	depends on PQVERIFY_CARGO
+	default ""
+	help
+	  Leave empty to use the repository this module lives in, found from the
+	  module's own path. Set it only if the Cargo workspace has been moved
+	  away from the module.
+
+comment "Schemes"
+
+config PQVERIFY_LMS
+	bool
+	default y
+	help
+	  LMS and HSS, RFC 8554 / NIST SP 800-208. Always present: the verifier
+	  core has no feature switch for it, because it is the whole reason the
+	  core exists. The symbol is here so application code can test
+	  CONFIG_PQVERIFY_LMS rather than assume.
+
+config PQVERIFY_HSS
+	bool "Accept HSS (multi-level) public keys"
+	default y
+	help
+	  HSS stacks LMS trees: the root tree signs the public key of the tree
+	  below it, and only the bottom tree signs the message. A one-level HSS
+	  key is a plain LMS key with a four-byte prefix, which is the normal
+	  issuance for a constrained device.
+
+	  Turning this off does not remove the HSS code from the archive — the
+	  verifier core has no switch for it. What it does is pin the accepted
+	  depth at 1, so a multi-level key is rejected with
+	  PQVERIFY_ZEPHYR_POLICY_HSS_LEVELS before any cryptography runs, and
+	  PQVERIFY_ZEPHYR_MAX_HSS_SIG_LEN collapses to one LMS signature plus
+	  four bytes. The buffer the application must reserve is what shrinks.
+
+config PQVERIFY_HSS_MAX_LEVELS
+	int "Maximum accepted HSS tree depth"
+	depends on PQVERIFY_HSS
+	range 1 8
+	default 1
+	help
+	  Reject a public key declaring more levels than this before any
+	  cryptography runs. RFC 8554 allows 1 to 8.
+
+	  The default is 1 — a device issued one-level keys should not accept
+	  eight-level ones — and it is the single biggest lever on
+	  PQVERIFY_ZEPHYR_MAX_HSS_SIG_LEN, since each extra level adds a whole
+	  LMS signature plus a 56-byte public key to the worst case.
+
+config PQVERIFY_MLDSA_44
+	bool "ML-DSA-44 (FIPS 204)"
+	help
+	  Compile ML-DSA-44 verification into the archive, via the third-party
+	  `fips204` crate, and enable pqverify_mldsa44_verify().
+
+	  This is the one algorithm option that moves flash, and it moves a lot
+	  of it. Measured in bench/RESULTS.md, Cortex-M4F, release:
+	  ML-DSA-44 verification costs +12,164 bytes of flash against the same
+	  harness with no verification, where LMS verification costs +5,524 in
+	  the same build. The stack figure is in the same table and is tens of
+	  kilobytes; read the row rather than taking a number from here.
+
+	  A 1312-byte public key and a 2420-byte signature are a further fixed
+	  cost the application carries. On a part with 8 KB of SRAM there is no
+	  arrangement of ML-DSA verification that fits. Use LMS there.
+
+	  Only ML-DSA-44 is reachable through the C ABI, so only the -44 Cargo
+	  feature is enabled. The -65 and -87 parameter sets exist in the core
+	  crate and are not compiled in by this module; enabling them would add
+	  code the C API cannot call.
+
+config PQVERIFY_SELFTEST
+	bool "Known-answer self-test on the device"
+	default y
+	help
+	  Compile the RFC 8554 Appendix F Test Case 1 vector into the archive
+	  and enable pqverify_selftest(), which verifies a signature whose
+	  answer is known through the same code path a real verification takes.
+
+	  The crate documents the cost as 2866 bytes of .rodata.
+
+	  This is a power-on health check in the FIPS 140 sense: it catches a
+	  corrupted flash image, a mis-linked archive, or a SHA-256 backend that
+	  is not the one that was tested. It is not evidence that the
+	  implementation is correct — that comes from the vector suite in CI.
+
+comment "LMS parameter-set policy"
+
+config PQVERIFY_POLICY
+	bool "Enforce a parameter-set acceptance policy"
+	default y
+	help
+	  Check the parameter sets named by a public key, and by every
+	  intermediate key inside an HSS signature, against the options below
+	  before calling the verifier. A key naming an excluded set is rejected
+	  with PQVERIFY_ZEPHYR_POLICY_PARAMETER_SET and no cryptography runs.
+
+	  READ THIS BEFORE EXPECTING FLASH SAVINGS. The verifier core holds its
+	  parameter sets in two const lookup tables — RFC 8554 Table 1 and
+	  Table 2, nine rows between them — and one code path serves all twenty
+	  combinations. There is no per-parameter-set code to leave out, so
+	  excluding a set cannot remove verifier code from the archive, and this
+	  module does not claim that it does.
+
+	  What the options below actually buy, in order of how much it matters:
+
+	    1. A statically known worst-case signature length.
+	       PQVERIFY_ZEPHYR_MAX_LMS_SIG_LEN and
+	       PQVERIFY_ZEPHYR_MAX_HSS_SIG_LEN in pqverify/zephyr.h are computed
+	       from exactly the sets enabled here. With every set and eight HSS
+	       levels allowed, the HSS worst case is 74,988 bytes. With w=8,
+	       h=5 and one level — a normal issuance for a small part — it is
+	       1,296. That is the difference between a buffer a Cortex-M0+ can
+	       reserve and one it cannot, and it is arithmetic from the RFC's
+	       own tables, cross-checked against the library in this module's
+	       host test.
+
+	    2. A smaller accepted input set. A device that is only ever issued
+	       one parameter set has no reason to attempt a verification under
+	       another, and the typecode check happens before any hashing.
+
+	    3. A distinguishable rejection. A key naming an excluded set comes
+	      back as a policy rejection, not as an invalid signature, so a
+	      field report says "wrong issuance" rather than "possible
+	      tampering".
+
+if PQVERIFY_POLICY
+
+config PQVERIFY_LMOTS_W1
+	bool "LMOTS_SHA256_N32_W1 (typecode 1)"
+	help
+	  Winternitz w=1: 265 hash chains, 8,516-byte LM-OTS signature. The
+	  largest signature and the fewest hash operations per chain.
+
+config PQVERIFY_LMOTS_W2
+	bool "LMOTS_SHA256_N32_W2 (typecode 2)"
+	help
+	  Winternitz w=2: 133 chains, 4,292-byte LM-OTS signature.
+
+config PQVERIFY_LMOTS_W4
+	bool "LMOTS_SHA256_N32_W4 (typecode 3)"
+	help
+	  Winternitz w=4: 67 chains, 2,180-byte LM-OTS signature.
+
+config PQVERIFY_LMOTS_W8
+	bool "LMOTS_SHA256_N32_W8 (typecode 4)"
+	default y
+	help
+	  Winternitz w=8: 34 chains, 1,124-byte LM-OTS signature. The smallest
+	  signature and the most hashing per verification, which is the right
+	  trade when the signature has to be read out of flash and the part has
+	  kilobytes of RAM. Enabled by default for that reason.
+
+config PQVERIFY_LMS_H5
+	bool "LMS_SHA256_M32_H5 (typecode 5)"
+	default y
+	help
+	  Tree height 5: 32 one-time keys per tree, 160-byte authentication
+	  path.
+
+config PQVERIFY_LMS_H10
+	bool "LMS_SHA256_M32_H10 (typecode 6)"
+	help
+	  Tree height 10: 1,024 one-time keys, 320-byte path.
+
+config PQVERIFY_LMS_H15
+	bool "LMS_SHA256_M32_H15 (typecode 7)"
+	help
+	  Tree height 15: 32,768 one-time keys, 480-byte path.
+
+config PQVERIFY_LMS_H20
+	bool "LMS_SHA256_M32_H20 (typecode 8)"
+	help
+	  Tree height 20: 1,048,576 one-time keys, 640-byte path.
+
+config PQVERIFY_LMS_H25
+	bool "LMS_SHA256_M32_H25 (typecode 9)"
+	help
+	  Tree height 25: 33,554,432 one-time keys, 800-byte path.
+
+endif # PQVERIFY_POLICY
+
+comment "Streaming"
+
+config PQVERIFY_STREAMING
+	bool "Streaming verification entry points"
+	default y
+	help
+	  Verify a message delivered through a read callback, for a firmware
+	  image larger than RAM or one in flash the core cannot address. The
+	  image is read exactly once, in order, and each chunk is hashed and
+	  discarded.
+
+config PQVERIFY_STREAM_SCRATCH_SIZE
+	int "Streaming scratch buffer size"
+	depends on PQVERIFY_STREAMING
+	range 32 65536
+	default 256
+	help
+	  Size of the chunk buffer this module's helpers declare. The library's
+	  floor is 32 bytes (PQV_STREAM_SCRATCH_MIN) and every size at or above
+	  it gives the same answer; a smaller buffer means proportionally more
+	  reader calls. Where the RAM exists, 256 to 4096 is the sensible range.
+
+	  A size that matches the storage page size avoids a read that straddles
+	  two pages.
+
+config PQVERIFY_FLASH_READER
+	bool "Read the image through the Zephyr flash API"
+	depends on PQVERIFY_STREAMING
+	depends on FLASH
+	default y if FLASH
+	help
+	  Provide pqverify_zephyr_flash_reader(), a read callback backed by
+	  flash_read() over a (device, offset, length) window. This is what
+	  makes the streaming path usable on a board without writing a reader,
+	  and it is where most of the 750-plus boards Zephyr supports become
+	  reachable: a board with a flash driver has this for free.
+
+	  The callback propagates a driver error as PQV_READER_FAILED and keeps
+	  the driver's own negative errno in the context struct, so a failing
+	  flash part is distinguishable from an invalid signature. That
+	  distinction is the difference between replacing a part and hunting an
+	  attacker.
+
+endif # PQVERIFY

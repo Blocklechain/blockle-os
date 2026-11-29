@@ -1,0 +1,50 @@
+# `integration/rot` is its own cargo workspace.
+#
+# Not because it wants to be: because the root `Cargo.toml` lists its members
+# explicitly and is owned elsewhere. A nested directory inside a workspace that
+# is not a member of it has to declare `[workspace]` or cargo refuses to build
+# it ("current package believes it's in a workspace when it's not"). So this
+# file exists, and folding these two crates into the root workspace later is a
+# two-line edit there plus deleting this table.
+#
+# The practical consequence is a separate `target/` and a separate
+# `Cargo.lock`, both already covered by the root `.gitignore` (`target/` matches
+# at any depth). `make -C integration/rot ci` is the entry point.
+[workspace]
+resolver = "2"
+members = ["blockle-rot", "blockle-rot-ffi"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Blocklechain/blockle-os"
+homepage = "https://os.blockle.org"
+rust-version = "1.98"
+
+[workspace.dependencies]
+# The verifier core, by relative path. This layer does not reimplement any of
+# it: the fault-injection-hardened verdict encoding in `pqverify::fi` is what
+# the rollback comparison and the key-anchor comparison are both expressed in,
+# so a signature verdict and a counter verdict are the same kind of object and
+# can be combined without anyone inventing a second convention.
+pqverify = { path = "../../crates/pqverify", version = "0.1.0" }
+
+# The anchor digest. Same crate and major version as the verifier core's, so a
+# device that links both has one SHA-256 implementation in it, not two.
+sha2 = { version = "0.10", default-features = false }
+
+blockle-rot = { path = "blockle-rot", version = "0.1.0" }
+
+[profile.release]
+# Same reasoning as the root workspace: a bootloader has no unwinder and
+# nowhere to unwind to.
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = "s"
+overflow-checks = true
+
+[profile.dev]
+panic = "abort"
+overflow-checks = true

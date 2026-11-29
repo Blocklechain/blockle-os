@@ -1,0 +1,1639 @@
+diff --git a/boot/bootutil/include/bootutil/image.h b/boot/bootutil/include/bootutil/image.h
+index 3d103f8..5ba3393 100644
+--- a/boot/bootutil/include/bootutil/image.h
++++ b/boot/bootutil/include/bootutil/image.h
+@@ -109,6 +109,10 @@ extern "C" {
+ #define IMAGE_TLV_SIG_PURE          0x25    /* Indicator that attached signature has been prepared
+                                              * over image rather than its digest.
+                                              */
++#define IMAGE_TLV_LMS               0x26    /* LMS or HSS signature, RFC 8554 encoding.
++                                             * Length is fixed by the parameter set named in
++                                             * the public key, not by this TLV type.
++                                             */
+ #define IMAGE_TLV_ENC_RSA2048       0x30    /* Key encrypted with RSA-OAEP-2048 */
+ #define IMAGE_TLV_ENC_KW            0x31    /* Key encrypted with AES-KW 128 or 256*/
+ #define IMAGE_TLV_ENC_EC256         0x32    /* Key encrypted with ECIES-EC256 */
+diff --git a/boot/bootutil/src/bootutil_find_key.c b/boot/bootutil/src/bootutil_find_key.c
+index 7d34e05..eb032aa 100644
+--- a/boot/bootutil/src/bootutil_find_key.c
++++ b/boot/bootutil/src/bootutil_find_key.c
+@@ -42,7 +42,8 @@ BOOT_LOG_MODULE_DECLARE(mcuboot);
+     defined(MCUBOOT_SIGN_EC256)     || \
+     defined(MCUBOOT_SIGN_EC384)     || \
+     defined(MCUBOOT_SIGN_EC)        || \
+-    defined(MCUBOOT_SIGN_ED25519)
++    defined(MCUBOOT_SIGN_ED25519)   || \
++    defined(MCUBOOT_SIGN_LMS)
+ #define EXPECTED_SIG_TLV
+ #else
+     /* no signing, sha256 digest only */
+diff --git a/boot/bootutil/src/bootutil_priv.h b/boot/bootutil/src/bootutil_priv.h
+index 1fc87b0..eab6146 100644
+--- a/boot/bootutil/src/bootutil_priv.h
++++ b/boot/bootutil/src/bootutil_priv.h
+@@ -344,6 +344,24 @@ struct boot_sector_buffer {
+ fih_ret bootutil_verify_sig(uint8_t *msg, uint32_t mlen, uint8_t *sig,
+                             size_t slen, uint8_t key_id);
+ 
++#if defined(MCUBOOT_SIGN_PURE) && defined(MCUBOOT_SIGN_PURE_STREAMED)
++/* Verify a Pure signature -- one taken over header + image + protected TLVs
++ * rather than over a digest -- without requiring the image to be addressable
++ * in memory and without a buffer proportional to its size. The signed range is
++ * read from `fap` in chunks of at most `scratch_len` bytes, where `scratch` is
++ * the same temporary buffer bootutil_img_validate() already holds for hashing.
++ *
++ * Implemented by the signature backend; only backends whose verifier can
++ * consume a message incrementally can provide it.
++ */
++fih_ret bootutil_verify_img_streamed(struct boot_loader_state *state,
++                                     const struct image_header *hdr,
++                                     const struct flash_area *fap,
++                                     uint8_t *scratch, uint32_t scratch_len,
++                                     uint8_t *sig, size_t slen,
++                                     uint8_t key_id);
++#endif
++
+ fih_ret boot_fih_memequal(const void *s1, const void *s2, size_t n);
+ 
+ const struct flash_area *boot_find_status(const struct boot_loader_state *state,
+diff --git a/boot/bootutil/src/image_lms.c b/boot/bootutil/src/image_lms.c
+new file mode 100644
+index 0000000..c92d9bf
+--- /dev/null
++++ b/boot/bootutil/src/image_lms.c
+@@ -0,0 +1,411 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Copyright (c) 2026 Alienbeing LLC
++ *
++ * LMS / HSS image signature verification for MCUboot (RFC 8554, NIST SP
++ * 800-208), backed by the `pqverify` verifier through its C ABI.
++ *
++ * Two modes, selected at build time, mirroring the ed25519 arrangement:
++ *
++ *   default                     the signature is over the image digest, so the
++ *                               LMS message is IMAGE_HASH_SIZE bytes and
++ *                               bootutil_verify_sig() is enough.
++ *
++ *   MCUBOOT_SIGN_PURE           the signature is over header + image +
++ *                               protected TLVs. The existing in-tree Pure path
++ *                               hands the verifier a pointer into
++ *                               memory-mapped flash; with
++ *                               MCUBOOT_SIGN_PURE_STREAMED the image is instead
++ *                               pulled through flash_area_read() in chunks, so
++ *                               it works on a part whose image slot is not in
++ *                               the address space and needs no buffer
++ *                               proportional to the image.
++ *
++ * What this file does NOT do:
++ *
++ *   - It never signs. LMS is a stateful scheme: a one-time key reused once
++ *     leaks the private key. Signing belongs in an HSM that owns the counter,
++ *     and the verifier library this calls has no signing entry point at all.
++ *   - It does not support MCUBOOT_BUILTIN_KEY. That path delegates to a PSA
++ *     driver. The PSA PQC Extension does define an LMS key type (0x4007), but
++ *     no PSA implementation MCUboot builds against implements it yet, so there
++ *     is nothing to delegate to. A #error below says so at compile time.
++ *   - It does not support MCUBOOT_ENC_IMAGES. LMS is a signature scheme with
++ *     no key-agreement counterpart, so an encrypted-image build needs a second
++ *     key of a different type; that is a separate change.
++ */
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#include "mcuboot_config/mcuboot_config.h"
++
++#ifdef MCUBOOT_SIGN_LMS
++
++#include <flash_map_backend/flash_map_backend.h>
++
++#include "bootutil/bootutil_log.h"
++#include "bootutil/crypto/sha.h"
++#include "bootutil/fault_injection_hardening.h"
++#include "bootutil/image.h"
++#include "bootutil/sign_key.h"
++#include "bootutil_priv.h"
++
++/* The verifier's C ABI. include/pqverify.h is generated by cbindgen from the
++ * Rust source and checked in, so this build needs no Rust toolchain -- only
++ * libpqverify.a on the link line.
++ */
++#include "pqverify.h"
++
++BOOT_LOG_MODULE_DECLARE(mcuboot);
++
++#if defined(MCUBOOT_BUILTIN_KEY)
++#error "MCUBOOT_SIGN_LMS does not support MCUBOOT_BUILTIN_KEY: no PSA implementation implements the PQC Extension's LMS key type yet."
++#endif
++
++#if defined(MCUBOOT_ENC_IMAGES)
++#error "MCUBOOT_SIGN_LMS does not support MCUBOOT_ENC_IMAGES: LMS has no key-agreement counterpart."
++#endif
++
++/* The ABI version the header on the include path declares. Checked against the
++ * archive at first use, so a vendor who updates one and not the other gets a
++ * status code instead of a garbled argument list.
++ */
++#if PQVERIFY_ABI_VERSION != 2
++#error "image_lms.c was written against pqverify ABI version 2"
++#endif
++
++/*
++ * Streaming scratch size. The reader is called (image size / this) times, so
++ * a bigger buffer is fewer flash transactions; any size at or above
++ * PQV_STREAM_SCRATCH_MIN gives the same verdict.
++ *
++ * In the streamed Pure path the buffer is not allocated here: the caller's
++ * tmp_buf, which bootutil_img_validate() already owns for hashing, is handed
++ * straight to the verifier. That is the whole reason the streamed path adds no
++ * RAM.
++ */
++#if !defined(MCUBOOT_LMS_STREAM_CHUNK_MIN)
++#define MCUBOOT_LMS_STREAM_CHUNK_MIN PQV_STREAM_SCRATCH_MIN
++#endif
++
++/*
++ * Map a pqverify status onto the bootloader's log. Every non-zero status means
++ * "do not boot"; the distinction exists for whoever reads the serial log, not
++ * for the control flow.
++ */
++static void lms_log_status(int status)
++{
++#if defined(MCUBOOT_HAVE_LOGGING)
++    /* Guarded on the logging build rather than left to BOOT_LOG_DBG, which
++     * still evaluates its arguments when logging is off -- and evaluating this
++     * one links in the verifier's string table for nothing.
++     */
++    BOOT_LOG_DBG("image_lms: pqverify status %d (%s)", status,
++                 pqverify_strerror(status));
++#else
++    (void)status;
++#endif
++}
++
++/*
++ * Fetch the public key bytes for key_id and classify them.
++ *
++ * The embedded key is the raw RFC 8554 encoding, not an ASN.1 SubjectPublicKeyInfo:
++ *
++ *   56 bytes  LMS public key   u32 lms_type | u32 lmots_type | I[16] | T[1][32]
++ *   60 bytes  HSS public key   u32 levels | <56-byte LMS public key>
++ *
++ * Those two lengths are the only ones the RFC defines for a SHA-256 parameter
++ * set, and they differ, so the length alone selects the verifier entry point.
++ * There is no attacker-controlled path into this choice: with the default
++ * configuration the bytes are compiled into the bootloader, and under
++ * MCUBOOT_HW_KEY the image-supplied key is accepted only after its SHA-256
++ * matched the hardware-held hash, which binds the length along with everything
++ * else.
++ */
++static int lms_key_bytes(uint8_t key_id, const uint8_t **key, size_t *key_len)
++{
++    size_t len;
++
++    if (key_id >= (uint8_t)bootutil_key_cnt) {
++        return -1;
++    }
++
++    if (bootutil_keys[key_id].key == NULL || bootutil_keys[key_id].len == NULL) {
++        return -1;
++    }
++
++    len = (size_t)*bootutil_keys[key_id].len;
++
++    if (len != PQV_LMS_PUBLIC_KEY_LEN && len != PQV_HSS_PUBLIC_KEY_LEN) {
++        BOOT_LOG_ERR("image_lms: key %d is %u bytes; expected %d (LMS) or %d (HSS)",
++                     (int)key_id, (unsigned int)len,
++                     (int)PQV_LMS_PUBLIC_KEY_LEN, (int)PQV_HSS_PUBLIC_KEY_LEN);
++        return -1;
++    }
++
++    *key = bootutil_keys[key_id].key;
++    *key_len = len;
++
++    return 0;
++}
++
++/*
++ * Reject a signature whose length is not the one this key's parameter set
++ * requires, before any hashing happens.
++ *
++ * An LMS signature length is a function of the key alone -- there is no range
++ * of acceptable lengths -- so this is a cheap, exact check that turns a
++ * truncated or padded TLV into a rejection without walking a Merkle path. The
++ * verifier repeats the check internally; doing it here means the streamed path
++ * does not read the whole image first only to fail on the last field.
++ *
++ * HSS signature lengths depend on the number of levels and are not fixed by
++ * the public key, so the probe applies to the single-tree case only; for HSS
++ * the verifier's own length validation is the check.
++ */
++static int lms_signature_len_ok(const uint8_t *key, size_t key_len, size_t slen)
++{
++    size_t expected = 0;
++    int status;
++
++    if (key_len != PQV_LMS_PUBLIC_KEY_LEN) {
++        return 0;
++    }
++
++    status = pqverify_lms_signature_len(key, key_len, &expected);
++    if (status != PQV_OK) {
++        lms_log_status(status);
++        return -1;
++    }
++
++    if (slen != expected) {
++        BOOT_LOG_DBG("image_lms: signature is %u bytes; this key requires %u",
++                     (unsigned int)slen, (unsigned int)expected);
++        return -1;
++    }
++
++    return 0;
++}
++
++/*
++ * Verify over a message already in memory: the image digest in the default
++ * configuration, or the whole image when Pure is enabled on memory-mapped
++ * flash.
++ */
++fih_ret
++bootutil_verify_sig(uint8_t *msg, uint32_t mlen, uint8_t *sig, size_t slen,
++                    uint8_t key_id)
++{
++    FIH_DECLARE(fih_rc, FIH_FAILURE);
++    const uint8_t *key = NULL;
++    size_t key_len = 0;
++    int status;
++
++    BOOT_LOG_DBG("bootutil_verify_sig: LMS key_id %d", (int)key_id);
++
++#if !defined(MCUBOOT_SIGN_PURE)
++    if (mlen != IMAGE_HASH_SIZE) {
++        BOOT_LOG_DBG("bootutil_verify_sig: expected hash len %d, got %u",
++                     IMAGE_HASH_SIZE, (unsigned int)mlen);
++        goto out;
++    }
++#endif
++
++    if (lms_key_bytes(key_id, &key, &key_len) != 0) {
++        goto out;
++    }
++
++    if (lms_signature_len_ok(key, key_len, slen) != 0) {
++        goto out;
++    }
++
++    if (key_len == PQV_HSS_PUBLIC_KEY_LEN) {
++        status = pqverify_hss_verify(key, key_len, msg, (size_t)mlen, sig, slen);
++    } else {
++        status = pqverify_lms_verify(key, key_len, msg, (size_t)mlen, sig, slen);
++    }
++
++    if (status != PQV_OK) {
++        lms_log_status(status);
++        goto out;
++    }
++
++    FIH_SET(fih_rc, FIH_SUCCESS);
++
++out:
++    FIH_RET(fih_rc);
++}
++
++#if defined(MCUBOOT_SIGN_PURE) && defined(MCUBOOT_SIGN_PURE_STREAMED)
++
++/*
++ * The signed region, pulled a chunk at a time out of the slot.
++ *
++ * Deliberately the same read pattern bootutil_img_hash() uses, including the
++ * watchdog feed, so a part that can hash a 1 MB image can verify one.
++ */
++struct lms_image_reader {
++    const struct flash_area *fap;
++    const struct image_header *hdr;
++    uint32_t off;        /* next offset to read, relative to the flash area */
++    uint32_t remaining;  /* bytes of the signed region still to deliver */
++    int rc;              /* first flash_area_read error, 0 if none */
++};
++
++/*
++ * pqv_read_fn. Fills dst with up to dst_cap bytes and reports the count.
++ *
++ * Returning *out_len == 0 is end of message. A short non-zero chunk is a short
++ * chunk, not the end, which is what lets the reads follow the storage
++ * geometry.
++ *
++ * On a flash error this returns non-zero, which the verifier reports as
++ * PQV_READER_FAILED rather than as an invalid signature. That distinction is
++ * the point: a failing flash part must not be diagnosed as a tampered image.
++ */
++static int lms_image_read(void *context, uint8_t *dst, size_t dst_cap,
++                          size_t *out_len)
++{
++    struct lms_image_reader *r = (struct lms_image_reader *)context;
++    uint32_t chunk;
++    int rc;
++
++    if (r == NULL || dst == NULL || out_len == NULL) {
++        return -1;
++    }
++
++    if (r->remaining == 0u) {
++        *out_len = 0u;
++        return 0;
++    }
++
++    chunk = r->remaining;
++    if ((size_t)chunk > dst_cap) {
++        chunk = (uint32_t)dst_cap;
++    }
++
++    rc = LOAD_IMAGE_DATA(r->hdr, r->fap, r->off, dst, chunk);
++    if (rc != 0) {
++        r->rc = rc;
++        BOOT_LOG_ERR("image_lms: read failed %d at offset %u length %u",
++                     rc, (unsigned int)r->off, (unsigned int)chunk);
++        return rc;
++    }
++
++    r->off += chunk;
++    r->remaining -= chunk;
++    *out_len = (size_t)chunk;
++
++    MCUBOOT_WATCHDOG_FEED();
++
++    return 0;
++}
++
++/*
++ * Verify a Pure signature over header + image + protected TLVs, read from the
++ * slot rather than addressed in memory.
++ *
++ * scratch/scratch_len are bootutil_img_validate()'s tmp_buf: the buffer that
++ * already exists for hashing. Nothing here is proportional to the image size.
++ *
++ * The size arithmetic mirrors bootutil_img_hash(): the three sizes come from
++ * an unauthenticated header, so they are added with boot_u32_safe_add() and
++ * the span is checked against the flash area before a byte is read.
++ */
++fih_ret
++bootutil_verify_img_streamed(struct boot_loader_state *state,
++                             const struct image_header *hdr,
++                             const struct flash_area *fap,
++                             uint8_t *scratch, uint32_t scratch_len,
++                             uint8_t *sig, size_t slen, uint8_t key_id)
++{
++    FIH_DECLARE(fih_rc, FIH_FAILURE);
++    struct lms_image_reader reader;
++    const uint8_t *key = NULL;
++    size_t key_len = 0;
++    uint32_t size;
++    uint32_t end;
++    uint32_t sector_off = 0;
++    int status;
++
++    BOOT_LOG_DBG("bootutil_verify_img_streamed: LMS key_id %d", (int)key_id);
++
++    if (hdr == NULL || fap == NULL || scratch == NULL || sig == NULL) {
++        goto out;
++    }
++
++    if (scratch_len < (uint32_t)pqverify_stream_scratch_min()) {
++        BOOT_LOG_ERR("image_lms: scratch is %u bytes, need at least %u",
++                     (unsigned int)scratch_len,
++                     (unsigned int)pqverify_stream_scratch_min());
++        goto out;
++    }
++
++#if defined(MCUBOOT_SWAP_USING_OFFSET)
++    sector_off = boot_get_state_secondary_offset(state, fap);
++#else
++    (void)state;
++#endif
++
++    if (!boot_u32_safe_add(&size, hdr->ih_img_size, hdr->ih_hdr_size) ||
++        !boot_u32_safe_add(&size, size, hdr->ih_protect_tlv_size) ||
++        !boot_u32_safe_add(&end, size, sector_off) ||
++        end > flash_area_get_size(fap)) {
++        BOOT_LOG_ERR("image_lms: signed region does not fit the flash area");
++        goto out;
++    }
++
++    if (lms_key_bytes(key_id, &key, &key_len) != 0) {
++        goto out;
++    }
++
++    if (lms_signature_len_ok(key, key_len, slen) != 0) {
++        goto out;
++    }
++
++    reader.fap = fap;
++    reader.hdr = hdr;
++    reader.off = sector_off;
++    reader.remaining = size;
++    reader.rc = 0;
++
++    if (key_len == PQV_HSS_PUBLIC_KEY_LEN) {
++        status = pqverify_hss_verify_streaming(key, key_len, lms_image_read,
++                                               &reader, scratch,
++                                               (size_t)scratch_len, sig, slen);
++    } else {
++        status = pqverify_lms_verify_streaming(key, key_len, lms_image_read,
++                                               &reader, scratch,
++                                               (size_t)scratch_len, sig, slen);
++    }
++
++    if (status != PQV_OK) {
++        lms_log_status(status);
++        goto out;
++    }
++
++    /* A reader that stopped early would have produced PQV_READER_FAILED, and a
++     * reader that was never driven to the end cannot have produced PQV_OK,
++     * because the message the verifier hashed would differ. Both are checked
++     * again here so that a fault which skipped the status comparison still has
++     * to get past the byte count.
++     */
++    if (reader.rc != 0 || reader.remaining != 0u) {
++        BOOT_LOG_ERR("image_lms: verifier returned OK with %u bytes unread (rc %d)",
++                     (unsigned int)reader.remaining, reader.rc);
++        goto out;
++    }
++
++    FIH_SET(fih_rc, FIH_SUCCESS);
++
++out:
++    FIH_RET(fih_rc);
++}
++
++#endif /* MCUBOOT_SIGN_PURE && MCUBOOT_SIGN_PURE_STREAMED */
++
++#endif /* MCUBOOT_SIGN_LMS */
+diff --git a/boot/bootutil/src/image_validate.c b/boot/bootutil/src/image_validate.c
+index ef9c85f..4e7383e 100644
+--- a/boot/bootutil/src/image_validate.c
++++ b/boot/bootutil/src/image_validate.c
+@@ -72,7 +72,8 @@ BOOT_LOG_MODULE_DECLARE(mcuboot);
+ #if (defined(MCUBOOT_SIGN_RSA)      + \
+      defined(MCUBOOT_SIGN_EC256)    + \
+      defined(MCUBOOT_SIGN_EC384)    + \
+-     defined(MCUBOOT_SIGN_ED25519)) > 1
++     defined(MCUBOOT_SIGN_ED25519)  + \
++     defined(MCUBOOT_SIGN_LMS)) > 1
+ #error "Only a single signature type is supported!"
+ #endif
+ 
+@@ -96,6 +97,20 @@ BOOT_LOG_MODULE_DECLARE(mcuboot);
+ #    define EXPECTED_SIG_TLV IMAGE_TLV_ED25519
+ #    define SIG_BUF_SIZE 64
+ #    define EXPECTED_SIG_LEN(x) ((x) == SIG_BUF_SIZE)
++#elif defined(MCUBOOT_SIGN_LMS)
++#    define EXPECTED_SIG_TLV IMAGE_TLV_LMS
++#    if !defined(MCUBOOT_SIGN_LMS_SIG_MAX_LEN)
++#        error "MCUBOOT_SIGN_LMS requires MCUBOOT_SIGN_LMS_SIG_MAX_LEN"
++#    endif
++#    define SIG_BUF_SIZE MCUBOOT_SIGN_LMS_SIG_MAX_LEN
++     /* An LMS signature has exactly one valid length, but that length is a
++      * function of the parameter set named inside the public key, so it is not
++      * a compile-time constant here. The exact comparison is made against the
++      * key in image_lms.c; this is the buffer bound only.
++      */
++#    define EXPECTED_SIG_LEN(x) ((x) <= SIG_BUF_SIZE)
++     /* Kilobytes, not tens of bytes: keep it out of the boot stack. */
++#    define SIG_BUF_STATIC
+ #endif
+ 
+ #if (defined(MCUBOOT_HW_KEY)       + \
+@@ -183,6 +198,7 @@ static const uint16_t allowed_unprot_tlvs[] = {
+      IMAGE_TLV_ECDSA_SIG,
+      IMAGE_TLV_RSA3072_PSS,
+      IMAGE_TLV_ED25519,
++     IMAGE_TLV_LMS,
+ #if defined(MCUBOOT_SIGN_PURE)
+      IMAGE_TLV_SIG_PURE,
+ #endif
+@@ -234,16 +250,26 @@ bootutil_img_validate(struct boot_loader_state *state,
+ #endif /* EXPECTED_SIG_TLV */
+     struct image_tlv_iter it;
+ #if defined(SIG_BUF_SIZE)
++#if defined(SIG_BUF_STATIC)
++    static uint8_t sig_buf[SIG_BUF_SIZE];
++#else
+     uint8_t sig_buf[SIG_BUF_SIZE];
+ #endif
+-    uint8_t hash_buf[IMAGE_HASH_SIZE];
++#endif
+ #if defined(EXPECTED_HASH_TLV) && !defined(MCUBOOT_SIGN_PURE)
++    /* hash_buf holds the TLV's copy, hash the one just computed. Both are
++     * used only by the hash-TLV comparison, which a Pure configuration does
++     * not compile; declaring them outside that guard is an unused variable
++     * under -Wunused-variable, which an LMS build trips because Pure is its
++     * default.
++     */
++    uint8_t hash_buf[IMAGE_HASH_SIZE];
+     int image_hash_valid = 0;
+     uint8_t hash[IMAGE_HASH_SIZE];
+ #endif
+     int rc = 0;
+     FIH_DECLARE(fih_rc, FIH_FAILURE);
+-#if defined(MCUBOOT_SIGN_PURE)
++#if defined(MCUBOOT_SIGN_PURE) && !defined(MCUBOOT_SIGN_PURE_STREAMED)
+     uintptr_t base = 0;
+ #endif
+ #ifdef MCUBOOT_HW_ROLLBACK_PROT
+@@ -445,6 +471,15 @@ bootutil_img_validate(struct boot_loader_state *state,
+             FIH_CALL(bootutil_verify_sig, valid_signature, hash, sizeof(hash),
+                                                            sig_buf, len, key_id);
+ #endif /* MCUBOOT_SIM_SIG_CACHE */
++#elif defined(MCUBOOT_SIGN_PURE_STREAMED)
++            /* Pure signature over an image that is not in the address space.
++             * The signed range -- header + image + protected TLVs -- is pulled
++             * through flash_area_read() in tmp_buf-sized chunks by the
++             * verifier's read callback, so nothing here is proportional to the
++             * image size and no flash_device_base() mapping is required.
++             */
++            FIH_CALL(bootutil_verify_img_streamed, valid_signature, state, hdr, fap,
++                     tmp_buf, tmp_buf_sz, sig_buf, len, key_id);
+ #else
+             rc = flash_device_base(flash_area_get_device_id(fap), &base);
+             if (rc != 0) {
+diff --git a/boot/zephyr/CMakeLists.txt b/boot/zephyr/CMakeLists.txt
+index fe1bc65..42891a2 100644
+--- a/boot/zephyr/CMakeLists.txt
++++ b/boot/zephyr/CMakeLists.txt
+@@ -103,6 +103,7 @@ zephyr_sources(
+   ${BOOT_DIR}/bootutil/src/image_rsa.c
+   ${BOOT_DIR}/bootutil/src/image_ecdsa.c
+   ${BOOT_DIR}/bootutil/src/image_ed25519.c
++  ${BOOT_DIR}/bootutil/src/image_lms.c
+   ${BOOT_DIR}/bootutil/src/bootutil_misc.c
+   ${BOOT_DIR}/bootutil/src/bootutil_area.c
+   ${BOOT_DIR}/bootutil/src/bootutil_loader.c
+@@ -239,6 +240,30 @@ elseif(CONFIG_BOOT_SIGNATURE_TYPE_RSA)
+         INCLUDE_DIRECTORIES ${ZEPHYR_MBEDTLS_MODULE_DIR}/library
+     )
+   endif()
++elseif(CONFIG_BOOT_SIGNATURE_TYPE_LMS)
++  # The verifier is an external static library with a checked-in C header.
++  # Nothing is generated here and no Rust toolchain is required to build
++  # MCUboot: the archive and the header are inputs like any other.
++  if(NOT CONFIG_BOOT_SIGNATURE_LMS_INCLUDE_DIR STREQUAL "")
++    set(lms_include_dir "${CONFIG_BOOT_SIGNATURE_LMS_INCLUDE_DIR}")
++    string(CONFIGURE "${lms_include_dir}" lms_include_dir)
++    if(NOT EXISTS ${lms_include_dir}/pqverify.h)
++      message(FATAL_ERROR
++        "CONFIG_BOOT_SIGNATURE_LMS_INCLUDE_DIR=${lms_include_dir} "
++        "does not contain pqverify.h")
++    endif()
++    zephyr_include_directories(${lms_include_dir})
++  endif()
++
++  if(NOT CONFIG_BOOT_SIGNATURE_LMS_LIB STREQUAL "")
++    set(lms_lib "${CONFIG_BOOT_SIGNATURE_LMS_LIB}")
++    string(CONFIGURE "${lms_lib}" lms_lib)
++    if(NOT EXISTS ${lms_lib})
++      message(FATAL_ERROR "CONFIG_BOOT_SIGNATURE_LMS_LIB=${lms_lib} does not exist")
++    endif()
++    message("MCUBoot LMS verifier library: ${lms_lib}")
++    zephyr_link_libraries(${lms_lib})
++  endif()
+ elseif(CONFIG_BOOT_SIGNATURE_TYPE_ED25519 OR CONFIG_BOOT_ENCRYPT_X25519)
+   if(CONFIG_BOOT_USE_TINYCRYPT)
+     if(MBEDTLS_ASN1_DIR)
+@@ -340,7 +365,34 @@ if(CONFIG_BOOT_USB_DFU)
+   zephyr_sources(usbd_dfu.c)
+ endif()
+ 
+-if(NOT CONFIG_BOOT_SIGNATURE_TYPE_NONE AND NOT CONFIG_BOOT_BUILTIN_KEY AND NOT
++if(CONFIG_BOOT_SIGNATURE_TYPE_LMS AND NOT CONFIG_BOOT_SIGNATURE_LMS_PUB_FILE STREQUAL "")
++  set(lms_pub_file "${CONFIG_BOOT_SIGNATURE_LMS_PUB_FILE}")
++  string(CONFIGURE "${lms_pub_file}" lms_pub_file)
++
++  if(IS_ABSOLUTE ${lms_pub_file})
++    set(resolved_lms_pub_file ${lms_pub_file})
++  elseif(EXISTS ${APPLICATION_CONFIG_DIR}/${lms_pub_file})
++    set(resolved_lms_pub_file ${APPLICATION_CONFIG_DIR}/${lms_pub_file})
++  else()
++    set(resolved_lms_pub_file ${MCUBOOT_DIR}/${lms_pub_file})
++  endif()
++  message("MCUBoot bootloader LMS public key file: ${resolved_lms_pub_file}")
++
++  set(generated_pubkey ${ZEPHYR_BINARY_DIR}/autogen-pubkey.c)
++  add_custom_command(
++    OUTPUT ${generated_pubkey}
++    COMMAND
++    ${PYTHON_EXECUTABLE}
++    ${MCUBOOT_DIR}/scripts/imgtool.py
++    getpub
++    -k
++    ${resolved_lms_pub_file}
++    > ${generated_pubkey}
++    DEPENDS ${resolved_lms_pub_file}
++  )
++  target_sources(app PRIVATE ${generated_pubkey})
++  target_compile_definitions(app PRIVATE MCUBOOT_SIGN_KEY_COUNT=1)
++elseif(NOT CONFIG_BOOT_SIGNATURE_TYPE_NONE AND NOT CONFIG_BOOT_BUILTIN_KEY AND NOT
+   CONFIG_BOOT_SIGNATURE_KEY_FILE STREQUAL "")
+ 
+   set(mcuboot_default_signature_files
+diff --git a/boot/zephyr/Kconfig b/boot/zephyr/Kconfig
+index 9bd625c..e79a64d 100644
+--- a/boot/zephyr/Kconfig
++++ b/boot/zephyr/Kconfig
+@@ -441,8 +441,140 @@ config BOOT_KEY_IMPORT_BYPASS_ASN
+ 	  the ASN.1 processing.
+ endif
+ 
++config BOOT_SIGNATURE_TYPE_LMS
++	bool "Hash-based signatures using LMS/HSS (RFC 8554)"
++	depends on !BOOT_BUILTIN_KEY
++	select BOOT_IMG_HASH_ALG_SHA256_ALLOW
++	select BOOT_SIGNATURE_TYPE_PURE_ALLOW
++	help
++	  Leighton-Micali Hash-Based Signatures, RFC 8554, with the
++	  parameter sets approved by NIST SP 800-208. Verification needs
++	  nothing but SHA-256, and its security rests on the hash function
++	  rather than on a discrete-logarithm or factoring problem, so a
++	  quantum computer running Shor's algorithm does not apply to it.
++
++	  Costs, relative to the elliptic-curve types: a signature is
++	  kilobytes rather than tens of bytes (see
++	  BOOT_SIGNATURE_LMS_SIG_MAX_LEN), and LMS is a *stateful* scheme --
++	  each one-time key may sign exactly once, so signing must be done
++	  by a service that owns the counter. Nothing in MCUboot signs, so
++	  that constraint falls entirely on the build infrastructure.
++
++	  Image encryption is not available with this signature type: LMS
++	  has no key-agreement counterpart, so an encrypted-image build
++	  needs a second key of a different type.
++
++	  Requires the pqverify verifier library on the link line; see
++	  BOOT_SIGNATURE_LMS_LIB.
++
++if BOOT_SIGNATURE_TYPE_LMS
++
++config BOOT_SIGNATURE_TYPE_PURE
++	bool "Use Pure signature of image"
++	depends on BOOT_SIGNATURE_TYPE_PURE_ALLOW
++	default y
++	help
++	  The Pure signature is calculated directly over the image rather
++	  than over its hash. For LMS this is the cheaper arrangement: the
++	  verifier hashes the image once as the signed message, instead of
++	  hashing it for the digest TLV and then hashing that digest again
++	  inside the signature check. It also removes one place where a
++	  fault can substitute a digest.
++
++	  With BOOT_SIGNATURE_PURE_STREAMED, which is the default for this
++	  signature type, the image need not be addressable in memory.
++
++config BOOT_SIGNATURE_LMS_SIG_MAX_LEN
++	int "Largest LMS/HSS signature the bootloader will buffer (bytes)"
++	range 1292 9328
++	default 1456
++	help
++	  An LMS signature has exactly one valid length, fixed by the
++	  parameter set named inside the public key, and the verifier
++	  rejects any other length. This option sizes the buffer the
++	  signature TLV is read into, so it must be at least that length.
++
++	  A single-tree LMS signature is
++	  4 + (4 + 32*(p+1)) + 4 + 32*h bytes. The single-level HSS
++	  signature that imgtool emits is that plus a four-byte level
++	  count. HSS lengths, by LM-OTS width and tree height:
++
++	    W8 (p=34)   H5 1296  H10 1456  H15 1616  H20 1776  H25 1936
++	    W4 (p=67)   H5 2352  H10 2512  H15 2672  H20 2832  H25 2992
++	    W2 (p=133)  H5 4464                      ...       H25 5104
++	    W1 (p=265)  H5 8688                      ...       H25 9328
++
++	  The default, 1456, is LMS_SHA256_M32_H10 with
++	  LMOTS_SHA256_N32_W8 in single-level HSS form: 1024 signatures
++	  per key, which suits a product line's update cadence, at the
++	  smallest signature the W8 sets allow. For a bare 56-byte LMS
++	  key, subtract 4.
++
++	  The buffer is static, not on the stack -- see SIG_BUF_STATIC in
++	  image_validate.c -- so this value lands in .bss rather than in
++	  the boot-time stack high-water mark.
++
++config BOOT_SIGNATURE_LMS_LIB
++	string "Path to the LMS verifier static library"
++	default ""
++	help
++	  Absolute path to libpqverify.a, the verifier this signature type
++	  calls through the C ABI in its pqverify.h. Leave empty to link it
++	  yourself (for example from a Zephyr module), in which case the
++	  build only adds image_lms.c and expects pqverify.h on the include
++	  path.
++
++config BOOT_SIGNATURE_LMS_INCLUDE_DIR
++	string "Directory holding pqverify.h"
++	default ""
++	help
++	  Added to the include path when set. Leave empty if the header is
++	  already reachable, for example because a Zephyr module exports it.
++
++config BOOT_SIGNATURE_LMS_PUB_FILE
++	string "LMS/HSS public key file"
++	default ""
++	help
++	  Path to the verification key. Two accepted forms:
++
++	    *.pem   SubjectPublicKeyInfo carrying
++	            id-alg-hss-lms-hashsig (RFC 8708), as produced by
++	            `imgtool getpub -k <key> -e pem`.
++	    *.bin   the raw RFC 8554 public key: 56 bytes for LMS, 60 for
++	            HSS.
++
++	  Either way, what is embedded in the bootloader -- and what the
++	  image's KEYHASH TLV is the SHA-256 of -- is the raw RFC 8554
++	  encoding. The bootloader links no ASN.1 decoder for this
++	  signature type.
++
++	  There is no private-key form here on purpose. LMS signing state
++	  must live in one place that owns the one-time-key counter; a
++	  private key sitting next to a bootloader build is how that
++	  counter gets reused.
++
++endif # BOOT_SIGNATURE_TYPE_LMS
++
+ endchoice
+ 
++config BOOT_SIGNATURE_PURE_STREAMED
++	bool "Read the image for Pure verification instead of mapping it"
++	depends on BOOT_SIGNATURE_TYPE_PURE
++	depends on BOOT_SIGNATURE_TYPE_LMS
++	default y if BOOT_SIGNATURE_TYPE_LMS
++	help
++	  A Pure signature is taken over the image itself rather than over
++	  its digest. By default MCUboot hands the verifier a pointer to
++	  the image in memory-mapped flash, which rules out external
++	  storage and any part whose slot is not in the address space.
++
++	  With this option the signed region is instead read through
++	  flash_area_read() in chunks of the temporary buffer
++	  bootutil_img_validate() already holds for hashing, so no buffer
++	  is proportional to the image and no mapping is needed. It is
++	  available only for signature types whose verifier can consume the
++	  message incrementally; LMS can.
++
+ if BOOT_USE_PSA_CRYPTO
+ 
+ config BOOT_HAS_PSA_CRYPTO_BACKEND_EXTERNAL
+@@ -485,6 +617,7 @@ config BOOT_BYPASS_KEY_MATCH
+ config BOOT_SIGNATURE_KEY_FILE
+ 	string "PEM key file (or comma-separated list)"
+ 	depends on !BOOT_SIGNATURE_TYPE_NONE
++	depends on !BOOT_SIGNATURE_TYPE_LMS
+ 	default "root-ec-p256.pem" if BOOT_SIGNATURE_TYPE_ECDSA_P256
+ 	default "root-ed25519.pem" if BOOT_SIGNATURE_TYPE_ED25519
+ 	default "root-rsa-3072.pem" if BOOT_SIGNATURE_TYPE_RSA && BOOT_SIGNATURE_TYPE_RSA_LEN=3072
+diff --git a/boot/zephyr/include/mcuboot_config/mcuboot_config.h b/boot/zephyr/include/mcuboot_config/mcuboot_config.h
+index 5797ce6..93c2f26 100644
+--- a/boot/zephyr/include/mcuboot_config/mcuboot_config.h
++++ b/boot/zephyr/include/mcuboot_config/mcuboot_config.h
+@@ -25,6 +25,9 @@
+ #define MCUBOOT_SIGN_EC256
+ #elif defined(CONFIG_BOOT_SIGNATURE_TYPE_ED25519)
+ #define MCUBOOT_SIGN_ED25519
++#elif defined(CONFIG_BOOT_SIGNATURE_TYPE_LMS)
++#define MCUBOOT_SIGN_LMS
++#define MCUBOOT_SIGN_LMS_SIG_MAX_LEN CONFIG_BOOT_SIGNATURE_LMS_SIG_MAX_LEN
+ #endif
+ 
+ #if defined(CONFIG_BOOT_USE_TINYCRYPT)
+@@ -208,6 +211,13 @@
+ 
+ #ifdef CONFIG_BOOT_SIGNATURE_TYPE_PURE
+ #define MCUBOOT_SIGN_PURE
++#ifdef CONFIG_BOOT_SIGNATURE_PURE_STREAMED
++/* Deliver the signed region to the verifier through flash_area_read() instead
++ * of a pointer into memory-mapped flash. Only a backend whose verifier can
++ * consume the message incrementally can offer this.
++ */
++#define MCUBOOT_SIGN_PURE_STREAMED
++#endif
+ #endif
+ 
+ #ifdef CONFIG_BOOT_BOOTSTRAP
+diff --git a/boot/zephyr/keys.c b/boot/zephyr/keys.c
+index 3f84da1..af15db8 100644
+--- a/boot/zephyr/keys.c
++++ b/boot/zephyr/keys.c
+@@ -30,7 +30,8 @@
+ #include <zephyr/sys/util.h>
+ 
+ #if !defined(MCUBOOT_HW_KEY)
+-#if defined(MCUBOOT_SIGN_RSA) || defined(MCUBOOT_SIGN_EC256) || defined(MCUBOOT_SIGN_ED25519)
++#if defined(MCUBOOT_SIGN_RSA) || defined(MCUBOOT_SIGN_EC256) || defined(MCUBOOT_SIGN_ED25519) || \
++    defined(MCUBOOT_SIGN_LMS)
+ #define HAVE_KEYS
+ 
+ #ifndef MCUBOOT_SIGN_KEY_COUNT
+@@ -46,6 +47,12 @@
+ #  define BOOT_KEY_PRIMARY ecdsa_pub_key
+ #elif defined(MCUBOOT_SIGN_ED25519)
+ #  define BOOT_KEY_PRIMARY ed25519_pub_key
++#elif defined(MCUBOOT_SIGN_LMS)
++/* The raw RFC 8554 public key -- 56 bytes for LMS, 60 for HSS -- not an ASN.1
++ * SubjectPublicKeyInfo. The verifier parses the RFC encoding directly, so no
++ * ASN.1 decoder is linked into the bootloader for this signature type.
++ */
++#  define BOOT_KEY_PRIMARY lms_pub_key
+ #endif
+ 
+ #define BOOT_KEY_NAME(N) BOOT_KEY_CAT(BOOT_KEY_PRIMARY, BOOT_KEY_CAT(_, N))
+diff --git a/scripts/imgtool/image.py b/scripts/imgtool/image.py
+index f1f555f..649247f 100755
+--- a/scripts/imgtool/image.py
++++ b/scripts/imgtool/image.py
+@@ -80,6 +80,7 @@ TLV_VALUES = {
+         'RSA3072': 0x23,
+         'ED25519': 0x24,
+         'SIG_PURE': 0x25,
++        'LMS': 0x26,
+         'ENCRSA2048': 0x30,
+         'ENCKW': 0x31,
+         'ENCEC256': 0x32,
+@@ -196,15 +197,27 @@ ALLOWED_KEY_SHA = {
+     # This two are set to 256 for compatibility, the right would be 512
+     keys.Ed25519            : ['256', '512'],
+     keys.Ed25519Public      : ['256', '512'],
+-    keys.X25519             : ['256', '512']
++    keys.X25519             : ['256', '512'],
++    # The LMS message is the image digest; which digest it is does not
++    # constrain the signature scheme, so all three are permitted. 256 is
++    # first, and so the default, because that is what fits the parts this
++    # signature type is for.
++    keys.LMS                : ['256', '384', '512'],
++    keys.LMSPublic          : ['256', '384', '512'],
+ }
+ 
+ ALLOWED_PURE_KEY_SHA = {
+-    keys.Ed25519            : ['512']
++    keys.Ed25519            : ['512'],
++    # Pure LMS signs the image, so no digest enters the signature at all. The
++    # entry is here because a hash TLV is still emitted alongside, and 256 is
++    # the cheapest one for the parts this signature type serves.
++    keys.LMS                : ['256'],
++    keys.LMSPublic          : ['256'],
+ }
+ 
+ ALLOWED_PURE_SIG_TLVS = [
+-    TLV_VALUES['ED25519']
++    TLV_VALUES['ED25519'],
++    TLV_VALUES['LMS'],
+ ]
+ 
+ def key_and_user_sha_to_alg_and_tlv(key, user_sha, is_pure = False):
+diff --git a/scripts/imgtool/keys/__init__.py b/scripts/imgtool/keys/__init__.py
+index ab1fd83..2768b62 100644
+--- a/scripts/imgtool/keys/__init__.py
++++ b/scripts/imgtool/keys/__init__.py
+@@ -37,6 +37,7 @@ from .aeskw import AESKWKey
+ from .ecdsa import ECDSA256P1, ECDSA384P1, ECDSA256P1Public, ECDSA384P1Public, ECDSAUsageError
+ from .ed25519 import Ed25519, Ed25519Public, Ed25519UsageError
+ from .general import DigestSigner, PayloadSigner
++from .lms import LMS, LMSPublic, LMSUsageError, keygen_warning, load_lms
+ from .rsa import RSA, RSA_KEY_SIZES, RSAPublic, RSAUsageError
+ from .x25519 import X25519, X25519Public, X25519UsageError
+ 
+@@ -50,6 +51,10 @@ __all__ = [
+     "Ed25519",
+     "Ed25519Public",
+     "Ed25519UsageError",
++    "LMS",
++    "LMSPublic",
++    "LMSUsageError",
++    "keygen_warning",
+     "PayloadSigner",
+     "RSA",
+     "RSA_KEY_SIZES",
+@@ -72,6 +77,17 @@ def load(path, passwd=None, allow_aes=False):
+       Returns None if the password wasn't specified."""
+     with open(path, 'rb') as f:
+         raw_pem = f.read()
++
++    # LMS/HSS first. Two of its three accepted forms -- a raw RFC 8554 public
++    # key, and the test private-key container -- are not PEM keys that
++    # `cryptography` can parse, and the third is a SubjectPublicKeyInfo whose
++    # algorithm `cryptography` has no support for. load_lms() returns None for
++    # anything that is not an LMS key, so the loaders below see every other
++    # key type unchanged.
++    lms_key = load_lms(path, raw_pem)
++    if lms_key is not None:
++        return lms_key
++
+     try:
+         pk = serialization.load_pem_private_key(
+                 raw_pem,
+diff --git a/scripts/imgtool/keys/lms.py b/scripts/imgtool/keys/lms.py
+new file mode 100644
+index 0000000..7a7148a
+--- /dev/null
++++ b/scripts/imgtool/keys/lms.py
+@@ -0,0 +1,304 @@
++"""
++LMS / HSS key management for imgtool (RFC 8554, NIST SP 800-208).
++
++SPDX-License-Identifier: Apache-2.0
++Copyright (c) 2026 Alienbeing LLC
++
++Destination: scripts/imgtool/keys/lms.py
++
++THE PUBLIC KEY ENCODING
++-----------------------
++One encoding, everywhere: the HSS public key of RFC 8554 section 6.1, which is
++a big-endian uint32 level count followed by a 56-byte LMS public key, so 60
++bytes. `get_public_bytes()` returns exactly those 60 bytes, which means
++
++  * the KEYHASH TLV is the SHA-256 of them,
++  * `getpub` embeds them in the bootloader verbatim, and
++  * a PEM round trip changes nothing.
++
++That last point is the reason there is only one encoding. If the C array held a
++bare 56-byte LMS key while the PEM held the 60-byte HSS form, every key that
++went through a PEM would get a different key hash from the same key read
++directly, and the failure would show up as "image rejected" long after the
++build.
++
++For interchange, the PEM is the SubjectPublicKeyInfo of RFC 8708: the
++id-alg-hss-lms-hashsig algorithm identifier, no parameters, and the HSS public
++key as the BIT STRING. The bootloader never sees that form -- it links no
++ASN.1 decoder for this signature type -- so the DER here is for other tools.
++
++THE PRIVATE KEY
++---------------
++imgtool can generate and use an LMS private key, and the file format for it is
++local to this module and documented as test-only. LMS is stateful: each
++one-time key in the tree signs exactly once, and a second use of one leaks
++enough to forge. A file on a build machine cannot enforce that -- copy the file
++and you have two signers sharing a counter -- so this is for producing test
++images, and production signing belongs to a service that owns the counter.
++
++`keygen` therefore prints a warning, and the private-key PEM is labelled.
++"""
++
++from __future__ import annotations
++
++import base64
++import struct
++import textwrap
++
++import click
++
++from . import lms_ref
++from .general import KeyClass, override
++
++# RFC 8708 section 2: id-alg-hss-lms-hashsig, OBJECT IDENTIFIER
++# 1.2.840.113549.1.9.16.3.17, DER-encoded.
++_HSS_LMS_OID_DER = bytes.fromhex("060b2a864886f70d0109100311")
++
++_PRIVATE_PEM_LABEL = "LMS TEST PRIVATE KEY"
++
++
++class LMSUsageError(Exception):
++    pass
++
++
++def _der_len(n: int) -> bytes:
++    if n < 0x80:
++        return bytes([n])
++    body = n.to_bytes((n.bit_length() + 7) // 8, "big")
++    return bytes([0x80 | len(body)]) + body
++
++
++def _der(tag: int, content: bytes) -> bytes:
++    return bytes([tag]) + _der_len(len(content)) + content
++
++
++def _pem(label: str, der: bytes) -> bytes:
++    b64 = base64.b64encode(der).decode("ascii")
++    body = "\n".join(textwrap.wrap(b64, 64))
++    return f"-----BEGIN {label}-----\n{body}\n-----END {label}-----\n".encode()
++
++
++def _unpem(label: str, raw: bytes) -> bytes | None:
++    begin = f"-----BEGIN {label}-----".encode()
++    end = f"-----END {label}-----".encode()
++    if begin not in raw or end not in raw:
++        return None
++    body = raw.split(begin, 1)[1].split(end, 1)[0]
++    return base64.b64decode(b"".join(body.split()))
++
++
++def _spki(hss_public: bytes) -> bytes:
++    """RFC 8708 SubjectPublicKeyInfo around an HSS public key."""
++    alg = _der(0x30, _HSS_LMS_OID_DER)
++    bitstring = _der(0x03, b"\x00" + hss_public)
++    return _der(0x30, alg + bitstring)
++
++
++def _parse_spki(der: bytes) -> bytes:
++    """Return the HSS public key inside an RFC 8708 SPKI, or raise."""
++    def read_tlv(buf, off):
++        tag = buf[off]
++        off += 1
++        first = buf[off]
++        off += 1
++        if first < 0x80:
++            length = first
++        else:
++            n = first & 0x7F
++            length = int.from_bytes(buf[off:off + n], "big")
++            off += n
++        return tag, buf[off:off + length], off + length
++
++    tag, seq, end = read_tlv(der, 0)
++    if tag != 0x30 or end != len(der):
++        raise LMSUsageError("not a SubjectPublicKeyInfo")
++    tag, alg, off = read_tlv(seq, 0)
++    if tag != 0x30:
++        raise LMSUsageError("missing AlgorithmIdentifier")
++    if alg != _HSS_LMS_OID_DER:
++        raise LMSUsageError(
++            "algorithm is not id-alg-hss-lms-hashsig (RFC 8708); "
++            "parameters must be absent"
++        )
++    tag, bits, off = read_tlv(seq, off)
++    if tag != 0x03 or not bits or bits[0] != 0:
++        raise LMSUsageError("subjectPublicKey is not a whole-octet BIT STRING")
++    return bits[1:]
++
++
++class LMSPublic(KeyClass):
++    """An HSS public key: 60 bytes, RFC 8554 section 6.1."""
++
++    def __init__(self, hss_public: bytes):
++        if len(hss_public) == lms_ref.LMS_PUBLIC_KEY_LEN:
++            # A bare LMS key is accepted on input and normalised to the
++            # single-level HSS form, which is the one encoding this module
++            # uses. See the note at the top of the file.
++            hss_public = struct.pack(">I", 1) + hss_public
++        if len(hss_public) != lms_ref.HSS_PUBLIC_KEY_LEN:
++            raise LMSUsageError(
++                f"public key is {len(hss_public)} bytes; expected "
++                f"{lms_ref.LMS_PUBLIC_KEY_LEN} (LMS) or "
++                f"{lms_ref.HSS_PUBLIC_KEY_LEN} (HSS)"
++            )
++        (levels,) = struct.unpack_from(">I", hss_public, 0)
++        if levels != 1:
++            raise LMSUsageError(
++                f"HSS L={levels}: imgtool handles single-level keys only"
++            )
++        self.hss_public = hss_public
++
++    # -- identity --------------------------------------------------------
++
++    def shortname(self):
++        return "lms"
++
++    def sig_type(self):
++        return "LMS"
++
++    def sig_tlv(self):
++        return "LMS"
++
++    def describe(self):
++        return lms_ref.describe_public_key(self.hss_public)
++
++    def sig_len(self):
++        """Exact signature length: u32 Nspk == 0, then the LMS signature."""
++        lms_type, lmots_type = struct.unpack_from(">II", self.hss_public, 4)
++        return 4 + lms_ref.signature_len(lms_type, lmots_type)
++
++    # -- encodings -------------------------------------------------------
++
++    def get_public_bytes(self):
++        return self.hss_public
++
++    def get_public_pem(self):
++        return _pem("PUBLIC KEY", _spki(self.hss_public))
++
++    def export_public(self, path):
++        with open(path, "wb") as f:
++            f.write(self.get_public_pem())
++
++    def _unsupported(self, name):
++        raise LMSUsageError(f"Operation {name} requires a private key")
++
++    def get_private_bytes(self, minimal, format):
++        self._unsupported("get_private_bytes")
++
++    def export_private(self, path, passwd=None):
++        self._unsupported("export_private")
++
++    def verify_digest(self, signature, digest):
++        # click.UsageError rather than LMSUsageError: this is a "you asked for
++        # something that does not exist" answer to the user, and it should come
++        # out as one line, not as a traceback.
++        raise click.UsageError(
++            "imgtool does not verify LMS signatures. The verifier is the C "
++            "library the bootloader links (pqverify); a second Python "
++            "implementation of the same algorithm would only establish that "
++            "imgtool agrees with itself. To check a signed image, run it "
++            "through the bootloader's own validation."
++        )
++
++
++class LMS(LMSPublic):
++    """An LMS private key. Test use only -- see the module docstring."""
++
++    #: Set by load_lms() to the file the key came from, so that consuming a
++    #: one-time key is written back rather than lost when imgtool exits.
++    _path: str = ""
++
++    def __init__(self, private: lms_ref.LmsPrivateKey):
++        self.private = private
++        super().__init__(private.hss_public_key())
++
++    @staticmethod
++    def generate(lms_type: int = 5, lmots_type: int = 4) -> "LMS":
++        return LMS(lms_ref.LmsPrivateKey.generate(lms_type, lmots_type))
++
++    def export_private(self, path, passwd=None):
++        """Write the private key, and the counter, to `path`.
++
++        `passwd` is accepted and ignored: pretending to protect a file that
++        must not be copied in the first place would be worse than saying so.
++        """
++        if passwd is not None:
++            raise LMSUsageError(
++                "password protection is not implemented for LMS test keys; "
++                "an LMS private key must not be carried around at all"
++            )
++        with open(path, "wb") as f:
++            f.write(_pem(_PRIVATE_PEM_LABEL, self.private.to_bytes()))
++
++    def get_private_bytes(self, minimal, format):
++        raise LMSUsageError("LMS private keys are not an encryption key type")
++
++    @override
++    def sign_digest(self, digest: bytes) -> bytes:
++        """Sign `digest` -- or, with --pure, the whole image payload.
++
++        imgtool calls this with the image digest by default and with the image
++        itself when a Pure signature was asked for. Either way LMS signs the
++        bytes it is given, so there is nothing to branch on here.
++
++        Consumes one one-time key. Re-running `imgtool sign` with the same
++        private-key file advances the counter in the file; running it with a
++        stale copy of that file does not, which is the failure this scheme
++        does not forgive.
++        """
++        sig = self.private.hss_sign(digest)
++        if self._path:
++            # Persist the advanced counter immediately. A signer that forgets
++            # to do this hands out the same one-time key on the next run.
++            with open(self._path, "wb") as f:
++                f.write(_pem(_PRIVATE_PEM_LABEL, self.private.to_bytes()))
++        return sig
++
++
++def load_lms(path: str, raw: bytes):
++    """Recognise the three LMS key forms, or return None.
++
++    Called by keys.load() before it tries the PEM key loaders, because two of
++    these are not PEM private/public keys that `cryptography` can parse.
++    """
++    priv = _unpem(_PRIVATE_PEM_LABEL, raw)
++    if priv is not None:
++        key = LMS(lms_ref.LmsPrivateKey.from_bytes(priv))
++        key._path = path
++        return key
++
++    if raw.lstrip().startswith(b"-----BEGIN PUBLIC KEY-----"):
++        der = _unpem("PUBLIC KEY", raw)
++        if der is not None:
++            try:
++                return LMSPublic(_parse_spki(der))
++            except LMSUsageError:
++                # Some other kind of public key; let the normal loaders have it.
++                return None
++
++    if len(raw) in (lms_ref.LMS_PUBLIC_KEY_LEN, lms_ref.HSS_PUBLIC_KEY_LEN):
++        try:
++            return LMSPublic(raw)
++        except LMSUsageError:
++            return None
++
++    return None
++
++
++def keygen_warning() -> str:
++    return (
++        "WARNING: this writes an LMS private key, including its one-time-key "
++        "counter, to a plain file. LMS is a stateful signature scheme: signing "
++        "twice with the same one-time key lets an observer forge. A file can "
++        "be copied, and two copies share a counter, so keys made this way are "
++        "for test images only."
++    )
++
++
++__all__ = [
++    "LMS",
++    "LMSPublic",
++    "LMSUsageError",
++    "keygen_warning",
++    "load_lms",
++]
+diff --git a/scripts/imgtool/keys/lms_ref.py b/scripts/imgtool/keys/lms_ref.py
+new file mode 100644
+index 0000000..772bcf4
+--- /dev/null
++++ b/scripts/imgtool/keys/lms_ref.py
+@@ -0,0 +1,354 @@
++"""Reference LMS / HSS key generation and signing, RFC 8554.
++
++SPDX-License-Identifier: Apache-2.0
++Copyright (c) 2026 Alienbeing LLC
++
++WHAT THIS IS FOR
++----------------
++Producing signed test images, and nothing else. It exists so that the MCUboot
++LMS verification path can be exercised end to end on a workstation: generate a
++key, sign an image, hand the image to the patched `bootutil_img_validate()`,
++and check that it boots.
++
++WHAT THIS IS NOT FOR
++--------------------
++Signing anything that ships.
++
++LMS is a *stateful* scheme. Each one-time key inside the tree may be used for
++exactly one signature; using one twice lets an observer forge. This module
++keeps its state in a Python integer in memory and writes the private key to a
++plain file, so it offers no protection at all against the one mistake that
++breaks the scheme. Production signing belongs in a service that owns the
++counter durably and refuses to hand out the same index twice. That service is
++deliberately not in this repository.
++
++The private key here is also derived from a seed by the method in RFC 8554
++Appendix A, which the RFC itself presents as an example of a pseudorandom key
++generation, not as a requirement.
++
++CORRECTNESS
++-----------
++The signatures this produces are checked by `pqverify`, which passes the two
++RFC 8554 Appendix F test vectors. That is the whole argument for this file
++being right: it is not independently validated, and a signature it produces
++that pqverify rejects means a bug here, not there. It implements no
++verification of its own, on purpose -- a signer that verifies with its own code
++proves only that it is self-consistent.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import os
++import struct
++from dataclasses import dataclass
++
++# RFC 8554 section 4.1 / 5.1: domain separators, big-endian 16-bit.
++D_PBLC = 0x8080
++D_MESG = 0x8181
++D_LEAF = 0x8282
++D_INTR = 0x8383
++
++# RFC 8554 section 8, LM-OTS registry: typecode -> (n, w, p, ls)
++LMOTS_PARAMS = {
++    1: (32, 1, 265, 7),
++    2: (32, 2, 133, 6),
++    3: (32, 4, 67, 4),
++    4: (32, 8, 34, 0),
++}
++
++# RFC 8554 section 8, LMS registry: typecode -> (m, h)
++LMS_PARAMS = {
++    5: (32, 5),
++    6: (32, 10),
++    7: (32, 15),
++    8: (32, 20),
++    9: (32, 25),
++}
++
++LMOTS_NAMES = {
++    1: "LMOTS_SHA256_N32_W1",
++    2: "LMOTS_SHA256_N32_W2",
++    3: "LMOTS_SHA256_N32_W4",
++    4: "LMOTS_SHA256_N32_W8",
++}
++
++LMS_NAMES = {
++    5: "LMS_SHA256_M32_H5",
++    6: "LMS_SHA256_M32_H10",
++    7: "LMS_SHA256_M32_H15",
++    8: "LMS_SHA256_M32_H20",
++    9: "LMS_SHA256_M32_H25",
++}
++
++LMS_PUBLIC_KEY_LEN = 56
++HSS_PUBLIC_KEY_LEN = 60
++
++
++def u8(v: int) -> bytes:
++    return struct.pack(">B", v)
++
++
++def u16(v: int) -> bytes:
++    return struct.pack(">H", v)
++
++
++def u32(v: int) -> bytes:
++    return struct.pack(">I", v)
++
++
++def _h(*parts: bytes) -> bytes:
++    d = hashlib.sha256()
++    for part in parts:
++        d.update(part)
++    return d.digest()
++
++
++def coef(s: bytes, i: int, w: int) -> int:
++    """RFC 8554 section 3.1.3."""
++    shift = 8 - (w * (i % (8 // w)) + w)
++    return ((1 << w) - 1) & (s[(i * w) // 8] >> shift)
++
++
++def cksm(s: bytes, n: int, w: int, ls: int) -> int:
++    """RFC 8554 section 4.4. Returns the 16-bit checksum value."""
++    total = 0
++    upper = (n * 8) // w
++    for i in range(upper):
++        total += ((1 << w) - 1) - coef(s, i, w)
++    return (total << ls) & 0xFFFF
++
++
++def signature_len(lms_type: int, lmots_type: int) -> int:
++    """Exact LMS signature length for a parameter-set pair."""
++    n, _w, p, _ls = LMOTS_PARAMS[lmots_type]
++    m, h = LMS_PARAMS[lms_type]
++    #  u32 q | (u32 type | C | y[p]) | u32 lms_type | path[h]
++    return 4 + (4 + n * (p + 1)) + 4 + m * h
++
++
++@dataclass
++class LmsPrivateKey:
++    """An LMS tree with a pseudorandom private key and an in-memory counter."""
++
++    lms_type: int
++    lmots_type: int
++    identifier: bytes  # I, 16 bytes
++    seed: bytes  # SEED, n bytes
++    q: int = 0  # next unused one-time key index
++
++    def __post_init__(self) -> None:
++        if self.lms_type not in LMS_PARAMS:
++            raise ValueError(f"unknown LMS typecode {self.lms_type}")
++        if self.lmots_type not in LMOTS_PARAMS:
++            raise ValueError(f"unknown LM-OTS typecode {self.lmots_type}")
++        if len(self.identifier) != 16:
++            raise ValueError("I must be 16 bytes")
++        n = LMOTS_PARAMS[self.lmots_type][0]
++        if len(self.seed) != n:
++            raise ValueError(f"SEED must be {n} bytes")
++        self._tree: list[bytes] | None = None
++
++    # -- parameters ------------------------------------------------------
++
++    @property
++    def n(self) -> int:
++        return LMOTS_PARAMS[self.lmots_type][0]
++
++    @property
++    def w(self) -> int:
++        return LMOTS_PARAMS[self.lmots_type][1]
++
++    @property
++    def p(self) -> int:
++        return LMOTS_PARAMS[self.lmots_type][2]
++
++    @property
++    def ls(self) -> int:
++        return LMOTS_PARAMS[self.lmots_type][3]
++
++    @property
++    def m(self) -> int:
++        return LMS_PARAMS[self.lms_type][0]
++
++    @property
++    def h(self) -> int:
++        return LMS_PARAMS[self.lms_type][1]
++
++    @property
++    def leaf_count(self) -> int:
++        return 1 << self.h
++
++    # -- construction ----------------------------------------------------
++
++    @staticmethod
++    def generate(lms_type: int = 6, lmots_type: int = 4) -> "LmsPrivateKey":
++        n = LMOTS_PARAMS[lmots_type][0]
++        return LmsPrivateKey(
++            lms_type=lms_type,
++            lmots_type=lmots_type,
++            identifier=os.urandom(16),
++            seed=os.urandom(n),
++        )
++
++    # -- LM-OTS ----------------------------------------------------------
++
++    def _x(self, q: int, i: int) -> bytes:
++        """RFC 8554 Appendix A pseudorandom private element."""
++        return _h(self.identifier, u32(q), u16(i), u8(0xFF), self.seed)
++
++    def _chain(self, q: int, i: int, start: bytes, times: int) -> bytes:
++        tmp = start
++        for j in range(times):
++            tmp = _h(self.identifier, u32(q), u16(i), u8(j), tmp)
++        return tmp
++
++    def _lmots_public(self, q: int) -> bytes:
++        """K, the LM-OTS public key for leaf q (RFC 8554 section 4.3)."""
++        parts = [self.identifier, u32(q), u16(D_PBLC)]
++        top = (1 << self.w) - 1
++        for i in range(self.p):
++            parts.append(self._chain(q, i, self._x(q, i), top))
++        return _h(*parts)
++
++    def _lmots_sign(self, q: int, message: bytes, randomizer: bytes) -> bytes:
++        if len(randomizer) != self.n:
++            raise ValueError("randomizer C must be n bytes")
++        qdigest = _h(self.identifier, u32(q), u16(D_MESG), randomizer, message)
++        full = qdigest + u16(cksm(qdigest, self.n, self.w, self.ls))
++        out = [u32(self.lmots_type), randomizer]
++        for i in range(self.p):
++            a = coef(full, i, self.w)
++            out.append(self._chain(q, i, self._x(q, i), a))
++        return b"".join(out)
++
++    # -- LMS tree --------------------------------------------------------
++
++    def _build_tree(self) -> list[bytes]:
++        """T[1 .. 2^(h+1)-1], one-based; index 0 is unused."""
++        if self._tree is not None:
++            return self._tree
++
++        size = 1 << (self.h + 1)
++        tree: list[bytes] = [b""] * size
++        base = 1 << self.h
++
++        for q in range(self.leaf_count):
++            r = base + q
++            tree[r] = _h(
++                self.identifier, u32(r), u16(D_LEAF), self._lmots_public(q)
++            )
++
++        for r in range(base - 1, 0, -1):
++            tree[r] = _h(
++                self.identifier, u32(r), u16(D_INTR), tree[2 * r], tree[2 * r + 1]
++            )
++
++        self._tree = tree
++        return tree
++
++    def public_key(self) -> bytes:
++        """The 56-byte RFC 8554 LMS public key."""
++        tree = self._build_tree()
++        out = u32(self.lms_type) + u32(self.lmots_type) + self.identifier + tree[1]
++        assert len(out) == LMS_PUBLIC_KEY_LEN
++        return out
++
++    def hss_public_key(self, levels: int = 1) -> bytes:
++        """The 60-byte HSS public key for a single-level hierarchy."""
++        if levels != 1:
++            raise NotImplementedError("only L=1 HSS is implemented here")
++        out = u32(levels) + self.public_key()
++        assert len(out) == HSS_PUBLIC_KEY_LEN
++        return out
++
++    # -- signing ---------------------------------------------------------
++
++    def sign(self, message: bytes, q: int | None = None,
++             randomizer: bytes | None = None) -> bytes:
++        """Sign `message` with one-time key `q`, consuming it.
++
++        Passing `q` explicitly is for reproducing a vector. It bypasses the
++        counter, which is exactly the mistake this scheme punishes; it is
++        allowed here only because this module signs nothing real.
++        """
++        if q is None:
++            q = self.q
++            self.q = q + 1
++        if not 0 <= q < self.leaf_count:
++            raise ValueError(f"q={q} outside the tree (0..{self.leaf_count - 1})")
++
++        if randomizer is None:
++            randomizer = os.urandom(self.n)
++
++        ots = self._lmots_sign(q, message, randomizer)
++
++        tree = self._build_tree()
++        path = []
++        node = (1 << self.h) + q
++        while node > 1:
++            path.append(tree[node ^ 1])
++            node //= 2
++
++        sig = u32(q) + ots + u32(self.lms_type) + b"".join(path)
++        assert len(sig) == signature_len(self.lms_type, self.lmots_type), (
++            f"produced {len(sig)} bytes, expected "
++            f"{signature_len(self.lms_type, self.lmots_type)}"
++        )
++        return sig
++
++    def hss_sign(self, message: bytes, q: int | None = None) -> bytes:
++        """HSS signature for a single-level hierarchy: u32(0) || LMS signature."""
++        return u32(0) + self.sign(message, q=q)
++
++    # -- serialisation ---------------------------------------------------
++    #
++    # A private-key file format for tests. It is not an interchange format and
++    # nothing should depend on it: it carries the counter, and a format that
++    # carries a counter invites copying the file, which is how the counter gets
++    # reused.
++
++    MAGIC = b"BLKLLMS1"
++
++    def to_bytes(self) -> bytes:
++        return (
++            self.MAGIC
++            + u32(self.lms_type)
++            + u32(self.lmots_type)
++            + self.identifier
++            + u32(len(self.seed))
++            + self.seed
++            + u32(self.q)
++        )
++
++    @classmethod
++    def from_bytes(cls, raw: bytes) -> "LmsPrivateKey":
++        if not raw.startswith(cls.MAGIC):
++            raise ValueError("not an LMS test private key")
++        off = len(cls.MAGIC)
++        lms_type, lmots_type = struct.unpack_from(">II", raw, off)
++        off += 8
++        identifier = raw[off:off + 16]
++        off += 16
++        (seed_len,) = struct.unpack_from(">I", raw, off)
++        off += 4
++        seed = raw[off:off + seed_len]
++        off += seed_len
++        (q,) = struct.unpack_from(">I", raw, off)
++        return cls(lms_type, lmots_type, identifier, seed, q)
++
++
++def describe_public_key(pub: bytes) -> str:
++    """Human-readable summary of a raw LMS or HSS public key."""
++    if len(pub) == HSS_PUBLIC_KEY_LEN:
++        (levels,) = struct.unpack_from(">I", pub, 0)
++        return f"HSS L={levels}, " + describe_public_key(pub[4:])
++    if len(pub) != LMS_PUBLIC_KEY_LEN:
++        raise ValueError(f"public key is {len(pub)} bytes; expected 56 or 60")
++    lms_type, lmots_type = struct.unpack_from(">II", pub, 0)
++    return (
++        f"{LMS_NAMES.get(lms_type, lms_type)} / "
++        f"{LMOTS_NAMES.get(lmots_type, lmots_type)}, "
++        f"signature {signature_len(lms_type, lmots_type)} bytes, "
++        f"{1 << LMS_PARAMS[lms_type][1]} one-time keys"
++    )
+diff --git a/scripts/imgtool/main.py b/scripts/imgtool/main.py
+index 1cc2eaf..a440263 100755
+--- a/scripts/imgtool/main.py
++++ b/scripts/imgtool/main.py
+@@ -67,6 +67,12 @@ def gen_ed25519(keyfile, passwd):
+     keys.Ed25519.generate().export_private(path=keyfile, passwd=passwd)
+ 
+ 
++def gen_lms(keyfile, passwd, lms_type, lmots_type):
++    print(keys.keygen_warning(), file=sys.stderr)
++    keys.LMS.generate(lms_type, lmots_type).export_private(path=keyfile,
++                                                           passwd=passwd)
++
++
+ def gen_x25519(keyfile, passwd):
+     keys.X25519.generate().export_private(path=keyfile, passwd=passwd)
+ 
+@@ -92,6 +98,17 @@ keygens = {
+     'ecdsa-p384': gen_ecdsa_p384,
+     'ed25519':    gen_ed25519,
+     'x25519':     gen_x25519,
++    # LMS parameter sets, named <tree height>-<Winternitz width>. Height is
++    # the base-2 log of how many images one key can ever sign; width trades
++    # signature size against signing and verification time. The signature
++    # length each one produces is printed by `imgtool getpub -e lang-c`'s
++    # companion `keyinfo`, and is listed in the Kconfig help for
++    # BOOT_SIGNATURE_LMS_SIG_MAX_LEN.
++    'lms-h5-w8':   lambda f, p: gen_lms(f, p, 5, 4),
++    'lms-h10-w8':  lambda f, p: gen_lms(f, p, 6, 4),
++    'lms-h15-w8':  lambda f, p: gen_lms(f, p, 7, 4),
++    'lms-h20-w8':  lambda f, p: gen_lms(f, p, 8, 4),
++    'lms-h10-w4':  lambda f, p: gen_lms(f, p, 6, 3),
+ }
+ valid_formats = ['openssl', 'pkcs8']
+ valid_sha = [ 'auto', '256', '384', '512' ]

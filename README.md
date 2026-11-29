@@ -3,9 +3,12 @@
 Post-quantum verified boot, from 8-bit microcontrollers up to an x86-64 kernel.
 
 This workspace holds the verifier that every other part of BlockleOS depends on,
-plus the scaffolding the later phases build inside. **Phase 1 is done and
-tested. Phases 2-5 are stubs.** The table below says exactly which is which, and
-nothing in this repository claims to do more than it does.
+plus the scaffolding the later phases build inside. **The verifier is done and
+tested. The integration layer that lets somebody else's bootloader call it
+builds and passes its own tests here, but has never run on hardware or inside
+its upstream's build system. Phases 3-5 are stubs.** The tables below say
+exactly which is which, and nothing in this repository claims to do more than it
+does.
 
 ---
 
@@ -17,6 +20,7 @@ nothing in this repository claims to do more than it does.
 | [`crates/pqverify-ffi`](crates/pqverify-ffi) | C ABI (`staticlib` + `cdylib`) so C firmware can call the verifier. | **Working.** Exercised from real C by `make test-c`. LMS verification routes through the fault-injection-hardened path. |
 | [`crates/boot`](crates/boot) | Boot stub: reset vector, UEFI entry, and the `authorize()` decision point. | **Stub.** Compiles for all four targets. The x86-64 PVH stub does run under QEMU and measures itself; no real part has been chosen and no linker script for one exists. |
 | [`bench`](bench) | Measurement harness. | **Working for the ARM targets.** Flash sizes, stack high-water marks and guest-instruction counts are measured; cycles, energy, and everything on `x86_64-unknown-none` print `not measured` with a reason. |
+| [`integration/`](#integration--the-glue-and-exactly-how-far-it-has-been-taken) | The glue: a Zephyr module, an MCUboot signature type, a PSA Crypto API driver, and anti-rollback/root-of-trust provisioning. Not cargo workspace members. | **Builds and is host-tested; no hardware and no upstream build.** Each directory's README names its own commands and its own gaps; the section below is the index. |
 
 ### Honest status of the claims in this repo
 
@@ -323,12 +327,16 @@ repository root — so it pins its own toolchain and target settings and is not
 nested inside any other workspace. `cargo locate-project --workspace` from
 anywhere in the tree resolves to the `Cargo.toml` next to this README.
 
-Two directories are deliberately outside the workspace:
+Three directories are deliberately outside the workspace:
 
 * `tools/fi-codegen-probe` is its own single-crate workspace. It is `no_std`
   with its own `#[panic_handler]`, which cannot coexist with a host
   `cargo build --workspace`, and it has to be built with exactly the shipped
   release profile for the check to mean anything.
+* `integration/` holds the glue that lets somebody else's bootloader call the
+  verifier. It is not part of `cargo build --workspace` and not part of the root
+  `make ci`: `integration/rot` is its own cargo workspace, and the other three
+  directories are C with their own makefiles. See the section below.
 * `web/` is the static site served at <https://os.blockle.org>. It is plain
   HTML and CSS with no build step and no JavaScript. It is in this repository
   so that a figure published on the site and the harness output it came from
@@ -343,16 +351,47 @@ and no RNG.
 
 ---
 
+## `integration/` — the glue, and exactly how far it has been taken
+
+Four directories that let software this project does not own call the verifier.
+They are the Phase 2 work, and the thing they all have in common is the thing a
+buyer must read first: **each one builds and is tested here on a host and a
+cross-compiler, and not one of them has been run on hardware or inside its
+upstream's own build system.** Each directory's README repeats that with the
+specifics; this table is the index.
+
+| Directory | What it is | Built and tested here | Not done |
+|---|---|---|---|
+| [`integration/zephyr`](integration/zephyr) | `pqverify` as a Zephyr module: `zephyr/module.yml`, `Kconfig`, `CMakeLists.txt`, a parameter-set policy layer, a flash-backed reader, and a sample app. | `make -C integration/zephyr/tests/host test` — 179 policy cases over 6 configurations, 24 flash-reader cases, and the sample run on the host against stand-in Zephyr headers (8 cases). **`make -C integration/zephyr/tests/host arm`** is a separate target, not part of `test`: it cross-compiles the glue for ARMv6-M and partially links it against the real `thumbv6m` archive (769 bytes — `policy.o` 653 + `flash_reader.o` 116 — leaving exactly one undefined symbol, Zephyr's `flash_read`). `make -C integration/zephyr/tests/host kconfig` resolves the Kconfig defaults with kconfiglib. | **No `west build` has ever been run.** No Zephyr tree or SDK on this machine, so the module interface is written-to-spec and unexercised. Nothing has run on a board or a QEMU board target. |
+| [`integration/mcuboot`](integration/mcuboot) | A patch adding an LMS/HSS signature type (`IMAGE_TLV_LMS`, TLV `0x26`) to MCUboot, plus imgtool support and a wire spec. | `make -C integration/mcuboot all` — clones MCUboot at the pinned revision `e78d550`, applies the patch, parses the patched Kconfig with kconfiglib, compiles all 11 configurations for Cortex-M33 under `-Werror`, and runs `bootutil_img_validate()` on images from the real `imgtool sign`: valid accepted, wrong-key and four bit-flip classes rejected, streamed in buffer-sized chunks with the image read exactly once. | **No Zephyr build, no board, no `west`.** The harness compiles 5 of MCUboot's sources, not the bootloader; swap/revert/multi-image are untouched and `MCUBOOT_SWAP_USING_OFFSET` compiles but never executes. Not submitted upstream — `UPSTREAMING.md` is the proposal, not an accepted PR. |
+| [`integration/psa`](integration/psa) | A PSA Crypto API surface over the verifier: the four transparent-driver entry points, plus a standalone verify-only subset for a platform with no PSA at all. Identifiers are transcribed from the PSA Certified Crypto API 1.3 **PQC Extension** (`PSA_KEY_TYPE_LMS_PUBLIC_KEY` `0x4007`, `PSA_ALG_LMS` `0x06004800`, and so on) — none is invented and none uses a vendor-defined range. | `make -C integration/psa check` — 127 checks with ML-DSA off, 133 with it on, 0 failures; the header compiles standalone as C11 and C++17; both sources cross-compile for Cortex-M0+ and Cortex-M4 freestanding with no undefined symbol outside `pqverify_*`. | **Driver mode has never been built against a real PSA implementation.** There is no `<psa/crypto.h>` in this workspace, so dispatch "inside TF-PSA-Crypto" is unproven. Standalone mode is a subset and is **not PSA Certified**; no certification is claimed. No on-device run. |
+| [`integration/rot`](integration/rot) | Anti-rollback and root-of-trust provisioning: a portable OTP/secure-element interface, a thermometer-coded fuse counter, key-anchor slots, the fail-closed boot decision, a C ABI, and a software mock. | `make -C integration/rot ci` — 70 unit tests + 3 porting-contract tests, 212 assertions through the C ABI from C, clippy with the no-panic lints denied and builds on all four targets, cbindgen header checked for drift. The assertion count is printed by the harness (`ok: 212 assertions, 0 failures`) rather than counted by hand: many of its `CHECK`s sit inside loops, so the number of call sites in the file is not the number of assertions executed. | **No silicon port exists.** The only backend is a RAM mock, which is explicitly not a root of trust. No fault-injection campaign on any device. Code size, stack and boot-time cost for this layer are **not measured**. |
+
+Two cross-cutting facts that belong here rather than in a footnote:
+
+* **This repository has no CI.** Every "builds", "passes" and measured number in
+  it — including everything above — is a local `make` on one macOS/aarch64
+  machine with `cargo 1.98.1` and `arm-none-eabi-gcc 16.2.0`. The commands are
+  given so a second machine can disagree.
+* **"Signed firmware boots on somebody else's board" has not happened.** That is
+  the claim this whole directory exists in order to be able to make, and the
+  first `west build` on a machine with a Zephyr SDK is what would start making
+  it true.
+
+---
+
 ## Phase plan
 
-Phase 1 is the only one implemented. Phases 2-5 are the intended shape, written
-down so the scaffolding has somewhere to go — they are a plan, not a schedule,
-and not a description of working software.
+Phase 1 is the only one finished. Phase 2 has the integration work above —
+written, host-tested, and with no hardware or upstream-build evidence behind it.
+Phases 3-5 are the intended shape, written down so the scaffolding has somewhere
+to go — they are a plan, not a schedule, and not a description of working
+software.
 
 | Phase | Goal | Crates | Status |
 |---|---|---|---|
 | **1. Verifier core** | One audited verifier that every later phase and the microcontroller firmware-security product both link against. LMS/HSS + ML-DSA, `no_std`, no `alloc`, no panics, C ABI. | `pqverify`, `pqverify-ffi`, `bench` | **Done.** RFC 8554 vectors pass; C ABI exercised from C. |
-| **2. Microcontroller verified boot** | The product: a vendor's C bootloader links `libpqverify.a` and refuses unsigned firmware. Per-part linker scripts, the streaming-from-flash path, and cost figures on a real part rather than an emulator. | `boot` (binaries), `bench` | Stub. `authorize()` and the reset/UEFI entry points exist; nothing links or boots on a real part. The QEMU-based flash/stack/instruction measurement is done; cycles and energy need hardware. |
+| **2. Microcontroller verified boot** | The product: a vendor's C bootloader links `libpqverify.a` and refuses unsigned firmware. Per-part linker scripts, the streaming-from-flash path, and cost figures on a real part rather than an emulator. | `boot` (binaries), `bench`, `integration/` | **In progress, no hardware evidence.** The integration layer exists and is host-tested — Zephyr module, MCUboot signature type, PSA driver, anti-rollback/root-of-trust (see the section above for what each one does and does not establish). `boot` itself is still a stub: `authorize()` and the reset/UEFI entry points exist, nothing links or boots on a real part. The QEMU-based flash/stack/instruction measurement is done; cycles and energy need hardware. |
 | **3. Bootable image** | A real signed image for one chosen part and one x86-64 UEFI loader. Memory maps, vector tables, chain-of-trust to a root in OTP or mask ROM. | `boot` | Stub. `arch.rs` assembles the two entry conventions and deliberately does not link. |
 | **4. Kernel** | BlockleOS proper on `x86_64-unknown-none`: PQ-verified module and driver loading, with `pqverify` as the gate. This is where `--features mldsa` becomes the normal configuration. | new kernel crate, `pqverify` | Not started. |
 | **5. Tamper-evident public update log** | An append-only public log of every image a vendor signs, with a periodically published 32-byte root a device checks with the SHA-256 it already needs for LMS. Where that root is published is a configuration choice, not a design change — a co-signing witness set, a sector registry run by a regulator or industry body, or a log we operate ourselves are all candidate media, and none is built. | new crate | Not started. Design written up; nothing running. |

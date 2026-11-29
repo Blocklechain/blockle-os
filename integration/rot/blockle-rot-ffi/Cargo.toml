@@ -1,0 +1,46 @@
+[package]
+name = "blockle-rot-ffi"
+description = "C ABI for blockle-rot — anti-rollback security counter and root-of-trust key provisioning, callable from a C bootloader and implementable by a C board port."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+categories = ["cryptography", "no-std", "embedded", "external-ffi-bindings"]
+keywords = ["verified-boot", "anti-rollback", "otp", "mcuboot", "ffi"]
+
+include = [
+    "src/**",
+    "include/**",
+    "tests/**",
+    "README.md",
+]
+
+[lib]
+name = "blockle_rot"
+# staticlib is the one that matters: a vendor's C bootloader links
+# libblockle_rot.a and calls the functions in include/blockle_rot.h. cdylib is
+# for host-side tooling and test harnesses in other languages.
+#
+# No `rlib`, for the same reason `pqverify-ffi` has none: on bare metal this
+# crate defines a #[panic_handler], which a Rust binary linking it as a
+# dependency would see as a duplicate lang item. Rust callers should depend on
+# `blockle-rot` directly — no panic handler, and a real API instead of raw
+# pointers and integer status codes.
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+blockle-rot = { workspace = true }
+pqverify = { workspace = true }
+
+[features]
+default = []
+
+# Forwarded so a host-side provisioning tool or a demo can link the mock
+# through the C ABI. Off by default and it must stay that way: it compiles a
+# software OTP backend — not a root of trust — into the library.
+mock = ["blockle-rot/mock"]
+
+[package.metadata.docs.rs]
+all-features = true

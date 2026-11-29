@@ -1,0 +1,45 @@
+[package]
+name = "blockle-rot"
+description = "Anti-rollback security counter and root-of-trust key provisioning for verified boot: a portable OTP/fuse/secure-element interface, a fail-closed rollback comparison, and a software mock that is explicitly not a trust anchor."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+categories = ["cryptography", "no-std", "embedded"]
+keywords = ["verified-boot", "anti-rollback", "otp", "root-of-trust", "mcuboot"]
+
+[dependencies]
+pqverify = { workspace = true }
+sha2 = { workspace = true }
+
+# On bare metal, force sha2's portable software implementation.
+#
+# The same two reasons `pqverify` does it, restated because a reader of this
+# manifest should not have to go and find the other one:
+#
+# 1. `x86_64-unknown-none` is built `-mmx,-sse,+soft-float` and sha2's SHA-NI
+#    backend is written in SIMD vectors LLVM cannot legalise without SSE. The
+#    build fails inside LLVM, not with a Rust diagnostic.
+# 2. The dispatching backends do runtime CPU detection, which in a bootloader
+#    means executing CPUID before the platform is initialised in order to pick
+#    between code paths only one of which was ever tested on the device.
+[target.'cfg(target_os = "none")'.dependencies]
+sha2 = { workspace = true, features = ["force-soft"] }
+
+[features]
+default = []
+
+# The software mock backend.
+#
+# OFF BY DEFAULT AND MUST STAY THAT WAY. The mock is a RAM array with
+# write-once bookkeeping on top. It models the *interface* so the logic above
+# it is testable on a host; it is not a root of trust and `src/mock.rs` says so
+# at length. It is also compiled automatically under `cfg(test)`, so the unit
+# tests do not need the feature and a production build has no reason to enable
+# it.
+mock = []
+
+[package.metadata.docs.rs]
+all-features = true

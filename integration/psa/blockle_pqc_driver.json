@@ -1,0 +1,34 @@
+{
+  "prefix": "blockle_pqc",
+  "type": "transparent",
+  "headers": ["blockle_psa.h"],
+  "capabilities": [
+    {
+      "entry_points": [
+        "import_key",
+        "export_public_key",
+        "verify_message",
+        "verify_hash"
+      ],
+      "algorithms": ["PSA_ALG_LMS", "PSA_ALG_HSS"],
+      "key_types": [
+        "PSA_KEY_TYPE_LMS_PUBLIC_KEY",
+        "PSA_KEY_TYPE_HSS_PUBLIC_KEY"
+      ],
+      "key_sizes": [256],
+      "fallback": true
+    },
+    {
+      "entry_points": [
+        "import_key",
+        "export_public_key",
+        "verify_message",
+        "verify_hash"
+      ],
+      "algorithms": ["PSA_ALG_ML_DSA", "PSA_ALG_DETERMINISTIC_ML_DSA"],
+      "key_types": ["PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY"],
+      "key_sizes": [128],
+      "fallback": true
+    }
+  ]
+}

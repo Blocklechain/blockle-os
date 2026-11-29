@@ -1,0 +1,22 @@
+# Zephyr module manifest for pqverify.
+#
+# This file is what makes `integration/zephyr` a Zephyr module: a directory
+# Zephyr's build system will pick up, read a Kconfig fragment from, and
+# add_subdirectory() into the application build.
+#
+# The module root is the directory ABOVE this one (integration/zephyr), so the
+# paths below are relative to that. Point Zephyr at it with:
+#
+#   west build -b <board> <app> -- \
+#       -DZEPHYR_EXTRA_MODULES=/abs/path/to/blockle-os/integration/zephyr
+#
+# See ../README.md for the west-manifest route, which needs one four-line file
+# at the repository root that this directory does not own.
+name: pqverify
+
+build:
+  # Relative to the module root. CMakeLists.txt returns immediately unless
+  # CONFIG_PQVERIFY is set, so a module that is present but not selected costs
+  # nothing but a directory scan.
+  cmake: .
+  kconfig: Kconfig
