@@ -15,6 +15,10 @@ favicon.svg
 robots.txt  sitemap.xml
 ```
 
+Served at <https://os.blockle.org>. The nginx vhost that serves it, the rsync
+command that deploys it, and the check that the live bytes are the committed
+bytes are in [`../deploy/`](../deploy).
+
 ## Why the site lives in the same repository as the code
 
 Because a figure and the command that produced it have to move in one commit.
