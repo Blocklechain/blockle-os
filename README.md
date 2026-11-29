@@ -362,17 +362,36 @@ specifics; this table is the index.
 
 | Directory | What it is | Built and tested here | Not done |
 |---|---|---|---|
-| [`integration/zephyr`](integration/zephyr) | `pqverify` as a Zephyr module: `zephyr/module.yml`, `Kconfig`, `CMakeLists.txt`, a parameter-set policy layer, a flash-backed reader, and a sample app. | `make -C integration/zephyr/tests/host test` — 179 policy cases over 6 configurations, 24 flash-reader cases, and the sample run on the host against stand-in Zephyr headers (8 cases). **`make -C integration/zephyr/tests/host arm`** is a separate target, not part of `test`: it cross-compiles the glue for ARMv6-M and partially links it against the real `thumbv6m` archive (769 bytes — `policy.o` 653 + `flash_reader.o` 116 — leaving exactly one undefined symbol, Zephyr's `flash_read`). `make -C integration/zephyr/tests/host kconfig` resolves the Kconfig defaults with kconfiglib. | **No `west build` has ever been run.** No Zephyr tree or SDK on this machine, so the module interface is written-to-spec and unexercised. Nothing has run on a board or a QEMU board target. |
+| [`integration/zephyr`](integration/zephyr) | `pqverify` as a Zephyr module: `zephyr/module.yml`, `Kconfig`, `CMakeLists.txt`, a parameter-set policy layer, a flash-backed reader, and a sample app. | `make -C integration/zephyr/tests/host test` — 179 policy cases over 6 configurations, 24 flash-reader cases, and the sample run on the host against stand-in Zephyr headers (8 cases). **`make -C integration/zephyr/tests/host arm`** is a separate target, not part of `test`: it cross-compiles the glue for ARMv6-M and partially links it against the real `thumbv6m` archive, leaving exactly one undefined symbol — Zephyr's `flash_read`. The glue is 769 bytes with `arm-none-eabi-gcc 16.2.0` and 767 with 14.2.1; `policy.o` is 653 either way and the difference is entirely `flash_reader.o` (116 vs 114). `make -C integration/zephyr/tests/host kconfig` resolves the Kconfig defaults with kconfiglib. | **No `west build` has ever been run.** No Zephyr tree or SDK on this machine, so the module interface is written-to-spec and unexercised. Nothing has run on a board or a QEMU board target. |
 | [`integration/mcuboot`](integration/mcuboot) | A patch adding an LMS/HSS signature type (`IMAGE_TLV_LMS`, TLV `0x26`) to MCUboot, plus imgtool support and a wire spec. | `make -C integration/mcuboot all` — clones MCUboot at the pinned revision `e78d550`, applies the patch, parses the patched Kconfig with kconfiglib, compiles all 11 configurations for Cortex-M33 under `-Werror`, and runs `bootutil_img_validate()` on images from the real `imgtool sign`: valid accepted, wrong-key and four bit-flip classes rejected, streamed in buffer-sized chunks with the image read exactly once. | **No Zephyr build, no board, no `west`.** The harness compiles 5 of MCUboot's sources, not the bootloader; swap/revert/multi-image are untouched and `MCUBOOT_SWAP_USING_OFFSET` compiles but never executes. Not submitted upstream — `UPSTREAMING.md` is the proposal, not an accepted PR. |
 | [`integration/psa`](integration/psa) | A PSA Crypto API surface over the verifier: the four transparent-driver entry points, plus a standalone verify-only subset for a platform with no PSA at all. Identifiers are transcribed from the PSA Certified Crypto API 1.3 **PQC Extension** (`PSA_KEY_TYPE_LMS_PUBLIC_KEY` `0x4007`, `PSA_ALG_LMS` `0x06004800`, and so on) — none is invented and none uses a vendor-defined range. | `make -C integration/psa check` — 127 checks with ML-DSA off, 133 with it on, 0 failures; the header compiles standalone as C11 and C++17; both sources cross-compile for Cortex-M0+ and Cortex-M4 freestanding with no undefined symbol outside `pqverify_*`. | **Driver mode has never been built against a real PSA implementation.** There is no `<psa/crypto.h>` in this workspace, so dispatch "inside TF-PSA-Crypto" is unproven. Standalone mode is a subset and is **not PSA Certified**; no certification is claimed. No on-device run. |
 | [`integration/rot`](integration/rot) | Anti-rollback and root-of-trust provisioning: a portable OTP/secure-element interface, a thermometer-coded fuse counter, key-anchor slots, the fail-closed boot decision, a C ABI, and a software mock. | `make -C integration/rot ci` — 70 unit tests + 3 porting-contract tests, 212 assertions through the C ABI from C, clippy with the no-panic lints denied and builds on all four targets, cbindgen header checked for drift. The assertion count is printed by the harness (`ok: 212 assertions, 0 failures`) rather than counted by hand: many of its `CHECK`s sit inside loops, so the number of call sites in the file is not the number of assertions executed. | **No silicon port exists.** The only backend is a RAM mock, which is explicitly not a root of trust. No fault-injection campaign on any device. Code size, stack and boot-time cost for this layer are **not measured**. |
 
 Two cross-cutting facts that belong here rather than in a footnote:
 
-* **This repository has no CI.** Every "builds", "passes" and measured number in
-  it — including everything above — is a local `make` on one macOS/aarch64
-  machine with `cargo 1.98.1` and `arm-none-eabi-gcc 16.2.0`. The commands are
-  given so a second machine can disagree.
+* **CI runs the verifier on Linux and macOS and the integration layer on Linux,
+  on every push** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Until
+  it existed, every figure here was a local `make` on one macOS/aarch64 machine,
+  which is what a product-security team is right to discount.
+
+  The second machine disagreed twice on its first run, which is the entire point
+  of having one:
+
+  1. `make verify-codegen` **could never run on Linux.** It picked a
+     disassembler by name and fell through to plain `objdump`, which is LLVM's
+     on macOS and GNU binutils on Linux — and GNU `objdump` has no `--triple=`.
+     It failed closed rather than passing silently, so nothing was ever falsely
+     green, but the fault-injection codegen guarantee was unchecked on the
+     platform a reviewer is most likely to use. Candidates are now probed with
+     `--version`, and `llvm-tools` is pinned in `rust-toolchain.toml` so the
+     disassembler always matches the codegen backend.
+  2. The Zephyr glue measures **767 bytes with `arm-none-eabi-gcc 14.2.1`
+     (Ubuntu) and 769 with 16.2.0 (Homebrew)**. `policy.o` is 653 on both; the
+     whole delta is `flash_reader.o`, 114 against 116. Small, and a figure
+     quoted without its compiler version is a figure that will be wrong on
+     somebody else's bench.
+
+  Everything else reproduced byte-for-byte across both platforms.
 * **"Signed firmware boots on somebody else's board" has not happened.** That is
   the claim this whole directory exists in order to be able to make, and the
   first `west build` on a machine with a Zephyr SDK is what would start making

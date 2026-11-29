@@ -213,17 +213,26 @@ header.bar {
 
 /* ── receipts strip ───────────────────────────────────────────────────── */
 
+/* The column count follows the content rather than being fixed at four.
+   Separators are drawn per-cell instead of by letting a line-coloured
+   container show through 1px gaps: with a fixed track count, any row that
+   is not completely full rendered its empty tracks as dark voids beside
+   the last receipt. A cell that does not exist now draws nothing. */
 .receipts {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
   gap: 1px;
-  background: var(--line);
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
   margin: 46px 0 0;
 }
-.receipts > div { background: var(--panel); padding: 18px 20px; }
+.receipts > div {
+  background: var(--panel);
+  padding: 18px 20px;
+  box-shadow: 0 0 0 1px var(--line);
+}
 .receipts dt {
   font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.12em;
   text-transform: uppercase; color: var(--muted); margin-bottom: 7px;

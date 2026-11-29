@@ -60,7 +60,11 @@
       </div>
       <div>
         <dt>Targets building</dt>
-        <dd class="ok">M0+ &middot; M4F &middot; x86-64<small>Plus the same three with ML-DSA compiled in</small></dd>
+        <dd class="ok">M0+ &middot; M4F &middot; x86&#8209;64<small>Plus the same three with ML-DSA compiled in</small></dd>
+      </div>
+      <div>
+        <dt>Checked by CI</dt>
+        <dd class="ok">Linux &amp; macOS<small>Every push, both architectures. Its first run found a check that could never run on Linux, and a 2-byte size difference between two compiler versions</small></dd>
       </div>
       <div>
         <dt>MCU cycles &amp; energy</dt>
@@ -226,7 +230,7 @@
           <tr>
             <th scope="row">Zephyr<span class="sub">750+ supported boards</span></th>
             <td>A module: <code>module.yml</code>, Kconfig, CMake, a parameter-set policy layer, a flash-backed reader and a sample app.</td>
-            <td><span class="pill spec">179 policy cases</span><span class="sub">Over 6 configurations, plus 24 flash-reader cases and the sample on the host. Cross-compiled for ARMv6-M and partially linked against the real archive: 769 bytes of glue, one undefined symbol &mdash; Zephyr&rsquo;s own <code>flash_read</code></span></td>
+            <td><span class="pill spec">179 policy cases</span><span class="sub">Over 6 configurations, plus 24 flash-reader cases and the sample on the host. Cross-compiled for ARMv6-M and partially linked against the real archive, leaving one undefined symbol &mdash; Zephyr&rsquo;s own <code>flash_read</code>. The glue is 769 bytes under <code>arm-none-eabi-gcc</code> 16.2.0 and 767 under 14.2.1; a size quoted without its compiler is a size that will be wrong on your bench</span></td>
             <td><span class="pill pending">No west build</span><span class="sub">No Zephyr tree or SDK here, so the module interface is written to spec and unexercised</span></td>
           </tr>
           <tr>
