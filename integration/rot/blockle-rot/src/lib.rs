@@ -123,6 +123,7 @@ pub mod counter;
 pub mod error;
 pub mod layout;
 pub mod otp;
+pub mod stm32f405;
 pub mod thermometer;
 pub mod verdict;
 

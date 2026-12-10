@@ -27,7 +27,7 @@ CC ?= cc
 
 .PHONY: help build-all build-host build-bare test test-c test-exhaustive \
         verify-codegen lint fmt fmt-check measure run-qemu phase2-board \
-        doc clean ci
+        phase3-mcu phase3-uefi doc clean ci
 
 help:
 	@echo "BlockleOS — make targets"
@@ -43,6 +43,8 @@ help:
 	@echo "  fmt / fmt-check  rustfmt"
 	@echo "  measure          host throughput and cross-target size"
 	@echo "  phase2-board     build+boot the STM32F405 (netduinoplus2) image, read its verdict"
+	@echo "  phase3-mcu       build+boot the STM32F405 stage0->stage1 signed-boot chain, read its verdict"
+	@echo "  phase3-uefi      build+boot the x86-64 UEFI loader under OVMF, read its verdict"
 	@echo "  run-qemu         not wired up yet; prints why"
 	@echo "  doc              rustdoc for the workspace"
 	@echo "  ci               fmt-check + lint + build-all + test + test-c"
@@ -169,6 +171,64 @@ phase2-board:
 	    exit 0; \
 	fi; \
 	bash ci-phase2/run-qemu.sh "$$elf"
+
+# -- phase 3: signed-boot chain (STM32F405) + x86-64 UEFI loader -------------
+
+# Build the Phase-3 two-stage signed-boot chain for the STM32F405 and boot it
+# under QEMU's netduinoplus2 model, then read the verdict from its semihosting
+# output via ci-phase3/run-mcu.sh. That runner enforces the honesty label
+# (every backend_class line must be the software mock) on top of the Phase-2
+# RESULT=PASS / END contract.
+#
+# The MCU lane shipped this as crates/boot-stm32f4 — its own workspace, with the
+# thumbv7em target and the stub linker script pinned in its .cargo/config.toml +
+# build.rs — so it is built from its own directory with a dedicated
+# CARGO_TARGET_DIR, exactly like phase2-board. Tolerant in the bench style:
+# a missing cross target or QEMU says so and does NOT fail the invocation.
+MCU_DIR       := crates/boot-stm32f4
+MCU_BIN       := boot-stm32f4
+MCU_TARGETDIR ?= $(CURDIR)/target/phase3-mcu
+phase3-mcu:
+	@if ! rustup target list --installed 2>/dev/null | grep -q '^$(M4)$$'; then \
+	    echo "phase3-mcu: could not run — rust target $(M4) is not installed"; \
+	    echo "  (install with: rustup target add $(M4))"; \
+	    exit 0; \
+	fi
+	cd $(MCU_DIR) && CARGO_TARGET_DIR=$(MCU_TARGETDIR) cargo build --release
+	@elf=$(MCU_TARGETDIR)/$(M4)/release/$(MCU_BIN); \
+	if ! command -v qemu-system-arm >/dev/null 2>&1; then \
+	    echo "phase3-mcu: built $$elf, but qemu-system-arm is absent — boot not measured"; \
+	    echo "  (install qemu-system-arm to run the netduinoplus2 chain boot)"; \
+	    exit 0; \
+	fi; \
+	rc=0; REQUIRE_HANDOFF=1 STAGE0_MARK='^verdict_good=AUTHORIZED' STAGE1_MARK='^reached_via=stage-0 verified handoff' bash ci-phase3/run-mcu.sh "$$elf" || rc=$$?; \
+	if [ $$rc -eq 3 ]; then echo "phase3-mcu: could not run (not a PASS)"; exit 0; fi; \
+	exit $$rc
+
+# Build the x86-64 UEFI loader and boot it under QEMU + OVMF, reading the
+# verdict from the 16550 serial markers via the crate's own run-ovmf.sh. The
+# UEFI lane shipped this as crates/uefi-loader — its own workspace with the
+# x86_64-unknown-uefi target pinned — so it is built from its own directory.
+# Tolerant: a missing target, QEMU, or OVMF says so and does NOT fail the tree.
+UEFI_DIR       := crates/uefi-loader
+UEFI_TARGET    := x86_64-unknown-uefi
+UEFI_TARGETDIR ?= $(CURDIR)/target/phase3-uefi
+phase3-uefi:
+	@if ! rustup target list --installed 2>/dev/null | grep -q '^$(UEFI_TARGET)$$'; then \
+	    echo "phase3-uefi: could not run — rust target $(UEFI_TARGET) is not installed"; \
+	    echo "  (install with: rustup target add $(UEFI_TARGET))"; \
+	    exit 0; \
+	fi; \
+	if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then \
+	    echo "phase3-uefi: could not run — qemu-system-x86_64 is absent"; \
+	    echo "  (install qemu-system-x86 + OVMF to run the loader under OVMF)"; \
+	    exit 0; \
+	fi
+	cd $(UEFI_DIR) && CARGO_TARGET_DIR=$(UEFI_TARGETDIR) cargo build --release --features qemu-exit
+	@efi=$(UEFI_TARGETDIR)/$(UEFI_TARGET)/release/blockle-boot-uefi.efi; \
+	rc=0; bash $(UEFI_DIR)/scripts/run-ovmf.sh --efi "$$efi" --mode verify || rc=$$?; \
+	if [ $$rc -eq 3 ]; then echo "phase3-uefi: could not run (not a PASS)"; exit 0; fi; \
+	exit $$rc
 
 # -- misc --------------------------------------------------------------------
 

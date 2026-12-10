@@ -1,0 +1,65 @@
+# blockle-sign — the BlockleOS host-side image signer and provisioning tool.
+#
+# WHERE THIS SITS IN THE TRUST BOUNDARY
+# -------------------------------------
+# This crate is OUTSIDE the device trusted computing base, on purpose and
+# structurally:
+#
+#   * `std` and a host target only. It is never cross-built for `thumbv*` or
+#     `x86_64-unknown-none`, and it is never linked into a device image. A
+#     device image that pulls this crate in is a catchable build-graph bug.
+#   * It is deliberately NOT a member of the root workspace (the empty
+#     `[workspace]` table below detaches it, the same way `tools/fi-codegen-probe`
+#     and `integration/rot` detach themselves). Running `cargo build` at the
+#     repo root does not touch it, and the per-target cross builds in
+#     `.cargo/config.toml` cannot reach it.
+#   * `publish = false`. It is internal tooling, not a shipped artifact.
+#
+# It depends on `pqverify` ONLY to verify the signatures it produces (the public
+# verify-only API, `pqverify::hss::verify`). No signing code is added to
+# `pqverify`; that crate stays verify-only. The signing lives here, labelled
+# not-for-shipping, because LMS is a stateful scheme whose production signer
+# belongs in an HSM-backed service that owns the one-time-key counter durably —
+# which is explicitly not in this repository.
+[package]
+name = "blockle-sign"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Blocklechain/blockle-os"
+homepage = "https://os.blockle.org"
+description = "Host-side signer and OTP provisioning tool for BlockleOS verified boot. Packages the RFC 8554 Appendix F known-answer vectors into signed-image + software-modelled-OTP artifacts, and (labelled not-for-shipping) generates fresh stateful LMS/HSS keys and signs images. Outside the device TCB; never linked into a device image. Signing is NOT added to pqverify."
+publish = false
+
+[[bin]]
+name = "blockle-sign"
+path = "src/main.rs"
+
+[dependencies]
+# The verifier core, by path. Used ONLY to self-verify every signature this
+# tool emits before it writes it to disk — so a bug in the signer below, or a
+# mis-assembled image, is caught at pack time by the same code the device runs,
+# not discovered on the device. pqverify gains no signing capability from this.
+pqverify = { path = "../../crates/pqverify" }
+
+# The root-of-trust layout and anchor-digest code, by path. The tool computes
+# the OTP slot digests and the BRoT region bytes with the SAME functions the
+# booting device uses (`anchor_digest`, `encode_status`, `thermometer::encode`,
+# `Layout`), so the provisioning blob and the device can never disagree about
+# the preimage or the offsets. `mock` is not enabled: the tool writes the region
+# bytes, it does not run the mock backend.
+blockle-rot = { path = "../../integration/rot/blockle-rot" }
+
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 2
+
+# Detach from the root workspace. See the header comment: this tool must not be
+# swept into the cross-target build set.
+[workspace]
