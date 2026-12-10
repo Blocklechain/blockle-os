@@ -4,6 +4,7 @@ members = [
     "crates/pqverify",
     "crates/pqverify-ffi",
     "crates/boot",
+    "crates/blockleos-kernel",
     "bench",
 ]
 

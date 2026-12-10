@@ -61,6 +61,18 @@ mod serial;
 #[cfg(feature = "esp")]
 mod esp;
 
+// Phase-4 kernel handoff (off by default). These modules complete the step
+// Phase 3 deferred: loading a verified kernel ELF and jumping to it. They are
+// compiled only under `--features kernel-handoff`, so the default Phase-3 gate
+// build is byte-for-byte unchanged — it still verifies, reports the verdict, and
+// hands off nothing.
+#[cfg(feature = "kernel-handoff")]
+mod bootinfo;
+#[cfg(feature = "kernel-handoff")]
+mod elf;
+#[cfg(feature = "kernel-handoff")]
+mod handoff;
+
 use alloc::string::String;
 use core::arch::asm;
 
@@ -167,6 +179,31 @@ fn run() -> ! {
     if !all_ok {
         log::error!("[5] handoff REFUSED: not all checks passed; transferring nothing");
         terminal(false);
+    }
+
+    // --- Phase-4 kernel handoff (feature-gated; Phase-3 default unchanged) ---
+    //
+    // Reached only with the positive verified AND every negative control
+    // refused — the verify-before-handoff ordering Phase 3 established, which
+    // this does not touch. If the verified `image` is a loadable x86-64 kernel
+    // ELF, load its PT_LOAD segments while boot services still exist, consume
+    // the memory map from ExitBootServices into a BootInfo, and jump to the
+    // kernel entry. That DIVERGES and never returns. If the verified image is
+    // not a kernel ELF (the default build's RFC 8554 known-answer vector is
+    // not), the Phase-3 verdict-report path below runs unchanged.
+    #[cfg(feature = "kernel-handoff")]
+    {
+        match handoff::try_kernel_handoff(image) {
+            handoff::Handoff::NotKernel => {
+                log::info!(
+                    "[5] verified image is not a kernel ELF; reporting the Phase-3 verdict (no handoff)"
+                );
+            }
+            handoff::Handoff::Failed(why) => {
+                log::error!("[5] kernel handoff FAILED after a good verification: {why}");
+                terminal(false);
+            }
+        }
     }
 
     log::info!("[5] handoff AUTHORIZED: image verified, negatives refused");

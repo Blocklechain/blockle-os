@@ -66,6 +66,12 @@ pub mod tlv {
     pub const PUBLIC_KEY: u16 = 0x0003;
     /// A human-readable one-line note (ASCII). Never parsed for a decision.
     pub const NOTE: u16 = 0x0004;
+    /// Phase 4 kernel-module metadata: the fixed-layout, signed-over record
+    /// described by [`crate::module::ModuleMeta`]. Part of the signed bytes
+    /// (`PAYLOAD || MODULE_META`), not informational. A Phase 3 reader that
+    /// does not know this type skips it by length, exactly as the format
+    /// intends — so adding it does not change how a Phase 3 image decodes.
+    pub const MODULE_META: u16 = 0x0010;
 }
 
 /// The public-key kind codes, matching `blockle_rot::KeyKind::code()`.
@@ -74,6 +80,16 @@ pub mod kind {
     pub const LMS: u8 = 1;
     /// HSS (hierarchical LMS), 60-byte key. The Phase 3 firmware-style demo.
     pub const HSS: u8 = 2;
+    /// ML-DSA-44 (FIPS 204, NIST category 2). The Phase 4 kernel-module
+    /// default: a 1312-byte key, a 2420-byte signature. `3..=5` were reserved
+    /// for ML-DSA from the start of the format.
+    pub const MLDSA44: u8 = 3;
+    /// ML-DSA-65 (FIPS 204, NIST category 3). 1952-byte key, 3309-byte
+    /// signature.
+    pub const MLDSA65: u8 = 4;
+    /// ML-DSA-87 (FIPS 204, NIST category 5). 2592-byte key, 4627-byte
+    /// signature.
+    pub const MLDSA87: u8 = 5;
 }
 
 /// A signed image, in memory, ready to encode.

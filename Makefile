@@ -27,7 +27,7 @@ CC ?= cc
 
 .PHONY: help build-all build-host build-bare test test-c test-exhaustive \
         verify-codegen lint fmt fmt-check measure run-qemu phase2-board \
-        phase3-mcu phase3-uefi doc clean ci
+        phase3-mcu phase3-uefi phase4-kernel phase4-uefi doc clean ci
 
 help:
 	@echo "BlockleOS — make targets"
@@ -45,6 +45,8 @@ help:
 	@echo "  phase2-board     build+boot the STM32F405 (netduinoplus2) image, read its verdict"
 	@echo "  phase3-mcu       build+boot the STM32F405 stage0->stage1 signed-boot chain, read its verdict"
 	@echo "  phase3-uefi      build+boot the x86-64 UEFI loader under OVMF, read its verdict"
+	@echo "  phase4-kernel    build+boot the x86-64 kernel via PVH -kernel, read its verdict"
+	@echo "  phase4-uefi      build+boot the kernel end-to-end under OVMF (loader verifies+loads), read its verdict"
 	@echo "  run-qemu         not wired up yet; prints why"
 	@echo "  doc              rustdoc for the workspace"
 	@echo "  ci               fmt-check + lint + build-all + test + test-c"
@@ -229,6 +231,23 @@ phase3-uefi:
 	rc=0; bash $(UEFI_DIR)/scripts/run-ovmf.sh --efi "$$efi" --mode verify || rc=$$?; \
 	if [ $$rc -eq 3 ]; then echo "phase3-uefi: could not run (not a PASS)"; exit 0; fi; \
 	exit $$rc
+
+# -- phase 4: the x86-64 kernel + PQ-verified module loader ------------------
+#
+# The kernel landed as crates/blockleos-kernel (a root workspace member, kept
+# out of default-members because its bin only links for x86_64-unknown-none).
+# Its bootable bin is gated behind the `kernel-bin` feature and linked with the
+# PVH script reused from crates/boot, so the ci-phase4 targets are pointed at
+# those here (the shipped defaults assume a bare `mldsa` build and a crate-local
+# link/ script this crate does not have). phase4-uefi is the deferred milestone:
+# the loader verifies and loads a real kernel ELF and jumps to its 64-bit entry,
+# but the kernel's W^X/paging still assumes the PVH identity map, so the UEFI
+# boot reaches the kernel and stops short of the module self-test — see
+# docs/phase4-kernel.md. Both targets stay bench-tolerant: could-not-run never
+# reads as a pass.
+KERNEL_FEATURES := kernel-bin
+KERNEL_LDSCRIPT := crates/boot/link/pvh-x86_64.ld
+include ci-phase4/makefile-targets.mk
 
 # -- misc --------------------------------------------------------------------
 
