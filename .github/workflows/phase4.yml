@@ -1,0 +1,304 @@
+# Phase-4 bring-up: the BlockleOS kernel + PQ-verified module loading, booted
+# under emulation.
+#
+# CI for docs/phase4-kernel.md's two headline claims:
+#
+#   PVH  — the blockle-kernel ELF boots via `qemu-system-x86_64 -kernel` through
+#          the proven PVH trampoline (_blockle_start32 -> blockle_boot_main ->
+#          kmain), brings up the 16550 serial console, SHA-256 self-measures,
+#          re-protects its image W^X, and exercises the PQ-verified module
+#          loader: authorize_module() ACCEPTS a correctly ML-DSA-signed module
+#          (relocated, mapped, init runs) and REFUSES the negative controls
+#          (unsigned / tampered payload / tampered metadata / wrong key /
+#          glitched verdict / below-floor anti-rollback counter).
+#
+#   UEFI — end-to-end under OVMF on q35: the Phase-3 blockle-boot-uefi loader
+#          verifies the kernel through pqverify, calls ExitBootServices,
+#          consumes the returned memory map (the step Phase 3 deferred), maps
+#          the verified kernel's PT_LOAD segments, and jumps to the kernel
+#          entry; the kernel then runs the same module self-test.
+#
+# The verdicts are read from the serial console by the ci-phase4 runners, never
+# from a timeout or an exit code alone.
+#
+# What this establishes: FUNCTIONAL correctness + image/size, under QEMU-TCG
+# emulation, on a machine nobody here owns. ML-DSA is the NORMAL verifier here
+# (RAM is ample on x86_64; the Cortex-M reason for LMS does not apply).
+#
+# What it does NOT establish, and no amount of QEMU could (plan §needs_silicon):
+# cycles, wall-clock, energy; a hardware root of trust (OVMF/firmware is
+# unmeasured — no TPM/PCR measured boot); anti-rollback irreversibility (burned
+# fuses / OTP, modelled by blockle-rot's SoftwareMock); W^X / NX / SMEP / SMAP /
+# IOMMU *enforcement* guarantees; physical fault-injection / side-channel
+# margins; or real (non-QEMU-modelled) device access. This workflow emits no
+# such number, and the runners FAIL any boot log that prints one or claims a
+# non-SoftwareMock root of trust under emulation.
+#
+# ---------------------------------------------------------------------------
+# Parallel-lane handoff (this is the ci-docs lane)
+# ---------------------------------------------------------------------------
+#
+# This lane owns only the build+boot harness: ci-phase4/run-pvh.sh,
+# ci-phase4/run-uefi.sh, ci-phase4/makefile-targets.mk, docs/phase4-kernel.md,
+# and this file. The kernel itself (crates/blockleos-kernel: the blockle_boot_main shim,
+# kmain, authorize_module, map_and_run, the demo driver, the embedded module
+# vectors) and the tools/blockle-sign module lane are sibling lanes. Their
+# crate/bin/feature names are NOT owned here, so they are env knobs below with
+# documented defaults. Until a sibling lane lands the kernel bin, the
+# "Resolve …" step reports COULD NOT RUN (a neutral, green, explicitly
+# not-a-PASS state — matching phase3.yml and the Makefile's `phase2-board`
+# tolerance) rather than failing the tree or passing green on nothing.
+#
+# pqverify / pqverify-ffi are consumed through their public API only and are
+# never built or modified by this lane.
+
+name: phase4
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ci-phase4/**"
+      - ".github/workflows/phase4.yml"
+      - "docs/phase4-kernel.md"
+      - "crates/blockleos-kernel/**"
+      - "crates/uefi-loader/**"
+      - "crates/boot/**"
+      - "tools/blockle-sign/**"
+      - "crates/pqverify/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - "ci-phase4/**"
+      - ".github/workflows/phase4.yml"
+      - "docs/phase4-kernel.md"
+      - "crates/blockleos-kernel/**"
+      - "crates/uefi-loader/**"
+      - "crates/boot/**"
+      - "tools/blockle-sign/**"
+      - "crates/pqverify/**"
+  workflow_dispatch: {}
+
+concurrency:
+  group: phase4-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "2"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  kernel-pvh-x86_64:
+    name: kernel boot + module loader via PVH -kernel (x86_64)
+    runs-on: ubuntu-latest
+    env:
+      # The kernel_entry lane lands crates/blockleos-kernel. Defaults assume it is built
+      # from its own directory with the kernel target + PVH link args pinned in
+      # .cargo/config.toml + build.rs (like crates/uefi-loader in Phase 3); if
+      # instead it needs RUSTFLAGS, set KERNEL_LDSCRIPT and the runner applies
+      # it. --features mldsa is the normal kernel config (plan §notes).
+      KERNEL_DIR: crates/blockleos-kernel
+      KERNEL_MANIFEST: crates/blockleos-kernel/Cargo.toml
+      KERNEL_BIN: blockle-kernel
+      KERNEL_TARGET: x86_64-unknown-none
+      KERNEL_FEATURES: mldsa
+      KERNEL_LDSCRIPT: crates/blockleos-kernel/link/pvh-x86_64.ld
+      QEMU_MACHINE: q35
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/phase4
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the kernel target (x86_64-unknown-none)
+        run: |
+          rustup target add "$KERNEL_TARGET"
+          rustc --version
+          rustup target list --installed | grep "$KERNEL_TARGET"
+
+      - name: Install QEMU (x86-64)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86
+          qemu-system-x86_64 --version | head -1
+
+      - name: Confirm QEMU models q35
+        run: |
+          if ! qemu-system-x86_64 -machine help | grep -qiw "$QEMU_MACHINE"; then
+            echo "::warning::qemu-system-x86_64 does not model '$QEMU_MACHINE' — PVH boot could not run"
+            echo "PHASE4_PVH_SKIP=1" >> "$GITHUB_ENV"
+          else
+            qemu-system-x86_64 -machine help | grep -iw "$QEMU_MACHINE"
+          fi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: phase4-pvh
+
+      # Is the sibling kernel bin wired yet? If not, this is COULD NOT RUN, not a
+      # failure and NOT a pass (crates/blockleos-kernel is a plan until the kernel_entry
+      # lane lands it; see docs/phase4-kernel.md §1).
+      - name: Resolve kernel bin
+        run: |
+          if [ "${PHASE4_PVH_SKIP:-0}" = "1" ]; then exit 0; fi
+          if [ ! -f "$KERNEL_MANIFEST" ]; then
+            echo "::warning::kernel crate manifest not found at '$KERNEL_MANIFEST' — PVH could not run (the kernel_entry lane has not landed crates/blockleos-kernel; plan §1)."
+            echo "PHASE4_PVH_SKIP=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          has_bin="$(cargo metadata --no-deps --format-version 1 --manifest-path "$KERNEL_MANIFEST" \
+            | python3 -c 'import sys,json; m=json.load(sys.stdin); print(any(t["name"]=="'"$KERNEL_BIN"'" and "bin" in t["kind"] for p in m["packages"] for t in p["targets"]))')"
+          if [ "$has_bin" != "True" ]; then
+            echo "::warning::kernel bin '$KERNEL_BIN' is not defined in $KERNEL_MANIFEST yet — PVH could not run (plan §1)."
+            echo "PHASE4_PVH_SKIP=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          echo "Using kernel: $KERNEL_MANIFEST (bin: $KERNEL_BIN, features: $KERNEL_FEATURES, target: $KERNEL_TARGET)"
+
+      - name: Build the kernel for x86_64-unknown-none
+        run: |
+          if [ "${PHASE4_PVH_SKIP:-0}" = "1" ]; then exit 0; fi
+          feats=""; [ -n "$KERNEL_FEATURES" ] && feats="--features $KERNEL_FEATURES"
+          flags=""; [ -f "$KERNEL_LDSCRIPT" ] && flags="-C relocation-model=static -C link-arg=-T$KERNEL_LDSCRIPT"
+          RUSTFLAGS="$flags" cargo build --release \
+            --manifest-path "$KERNEL_MANIFEST" --target "$KERNEL_TARGET" \
+            $feats --bin "$KERNEL_BIN"
+
+      - name: Boot via PVH -kernel and read the verdict
+        run: |
+          if [ "${PHASE4_PVH_SKIP:-0}" = "1" ]; then
+            echo "PHASE4-PVH: COULD NOT RUN (this is not a PASS). See warnings above." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          elf="$CARGO_TARGET_DIR/$KERNEL_TARGET/release/$KERNEL_BIN"
+          if [ ! -f "$elf" ]; then
+            echo "::error::expected kernel ELF not found at $elf"
+            find "$CARGO_TARGET_DIR/$KERNEL_TARGET/release" -maxdepth 1 -type f 2>/dev/null || true
+            exit 1
+          fi
+          ls -l "$elf"
+          chmod +x ci-phase4/run-pvh.sh
+          set +e
+          ci-phase4/run-pvh.sh "$elf"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 3 ]; then
+            echo "PHASE4-PVH: COULD NOT RUN (this is not a PASS)." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          echo "PHASE4-PVH: PASS" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  kernel-uefi-x86_64:
+    name: kernel boot end-to-end under OVMF (loader verifies + loads, q35)
+    runs-on: ubuntu-latest
+    env:
+      KERNEL_DIR: crates/blockleos-kernel
+      KERNEL_MANIFEST: crates/blockleos-kernel/Cargo.toml
+      KERNEL_BIN: blockle-kernel
+      KERNEL_TARGET: x86_64-unknown-none
+      KERNEL_FEATURES: mldsa
+      KERNEL_LDSCRIPT: crates/blockleos-kernel/link/pvh-x86_64.ld
+      # The Phase-3 loader (its own workspace, x86_64-unknown-uefi pinned). The
+      # qemu-exit feature makes it exit QEMU via isa-debug-exit, so the run does
+      # not hang on a timeout.
+      UEFI_DIR: crates/uefi-loader
+      UEFI_BIN: blockle-boot-uefi
+      UEFI_FEATURES: qemu-exit
+      UEFI_TARGET: x86_64-unknown-uefi
+      QEMU_MACHINE: q35
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/phase4
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the kernel + UEFI targets
+        run: |
+          rustup target add "$KERNEL_TARGET"
+          rustup target add "$UEFI_TARGET"
+          rustc --version
+          rustup target list --installed | grep -E "$KERNEL_TARGET|$UEFI_TARGET"
+
+      - name: Install QEMU (x86-64) and OVMF
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+          qemu-system-x86_64 --version | head -1
+          ls -l /usr/share/OVMF/ 2>/dev/null || true
+
+      - name: Confirm QEMU models q35
+        run: |
+          if ! qemu-system-x86_64 -machine help | grep -qiw "$QEMU_MACHINE"; then
+            echo "::warning::qemu-system-x86_64 does not model '$QEMU_MACHINE' — UEFI boot could not run"
+            echo "PHASE4_UEFI_SKIP=1" >> "$GITHUB_ENV"
+          else
+            qemu-system-x86_64 -machine help | grep -iw "$QEMU_MACHINE"
+          fi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: phase4-uefi
+
+      # Both the kernel bin AND the Phase-3 loader bin must be wired. If either
+      # is absent this is COULD NOT RUN, not a failure and not a pass.
+      - name: Resolve kernel + loader bins
+        run: |
+          if [ "${PHASE4_UEFI_SKIP:-0}" = "1" ]; then exit 0; fi
+          need_skip=0
+          if [ ! -f "$KERNEL_MANIFEST" ]; then
+            echo "::warning::kernel crate manifest not found at '$KERNEL_MANIFEST' — UEFI could not run (plan §1)."
+            need_skip=1
+          else
+            has_k="$(cargo metadata --no-deps --format-version 1 --manifest-path "$KERNEL_MANIFEST" \
+              | python3 -c 'import sys,json; m=json.load(sys.stdin); print(any(t["name"]=="'"$KERNEL_BIN"'" and "bin" in t["kind"] for p in m["packages"] for t in p["targets"]))')"
+            if [ "$has_k" != "True" ]; then
+              echo "::warning::kernel bin '$KERNEL_BIN' is not defined in $KERNEL_MANIFEST yet — UEFI could not run (plan §1)."
+              need_skip=1
+            fi
+          fi
+          if [ ! -f "$UEFI_DIR/Cargo.toml" ]; then
+            echo "::warning::UEFI loader crate not found at '$UEFI_DIR' — UEFI could not run."
+            need_skip=1
+          fi
+          if [ "$need_skip" = "1" ]; then echo "PHASE4_UEFI_SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
+          echo "Using kernel: $KERNEL_BIN; loader: $UEFI_BIN (features: $UEFI_FEATURES)"
+
+      - name: Build the kernel and the UEFI loader
+        run: |
+          if [ "${PHASE4_UEFI_SKIP:-0}" = "1" ]; then exit 0; fi
+          feats=""; [ -n "$KERNEL_FEATURES" ] && feats="--features $KERNEL_FEATURES"
+          flags=""; [ -f "$KERNEL_LDSCRIPT" ] && flags="-C relocation-model=static -C link-arg=-T$KERNEL_LDSCRIPT"
+          RUSTFLAGS="$flags" cargo build --release \
+            --manifest-path "$KERNEL_MANIFEST" --target "$KERNEL_TARGET" \
+            $feats --bin "$KERNEL_BIN"
+          # The loader is its own workspace; build from its directory (pinned
+          # x86_64-unknown-uefi) into a sibling target dir so the two do not
+          # clash on the shared CARGO_TARGET_DIR.
+          ( cd "$UEFI_DIR" && CARGO_TARGET_DIR="${CARGO_TARGET_DIR}-uefi" cargo build --release --features "$UEFI_FEATURES" )
+
+      - name: Boot end-to-end under OVMF and read the verdict
+        run: |
+          if [ "${PHASE4_UEFI_SKIP:-0}" = "1" ]; then
+            echo "PHASE4-UEFI: COULD NOT RUN (this is not a PASS). See warnings above." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          kernel="$CARGO_TARGET_DIR/$KERNEL_TARGET/release/$KERNEL_BIN"
+          efi="${CARGO_TARGET_DIR}-uefi/$UEFI_TARGET/release/${UEFI_BIN}.efi"
+          [ -f "$efi" ] || efi="${CARGO_TARGET_DIR}-uefi/$UEFI_TARGET/release/${UEFI_BIN}"
+          if [ ! -f "$kernel" ]; then
+            echo "::error::expected kernel ELF not found at $kernel"; exit 1
+          fi
+          if [ ! -f "$efi" ]; then
+            echo "::error::expected loader .efi not found at $efi"
+            find "${CARGO_TARGET_DIR}-uefi/$UEFI_TARGET/release" -maxdepth 1 -type f 2>/dev/null || true
+            exit 1
+          fi
+          ls -l "$kernel" "$efi"
+          chmod +x ci-phase4/run-uefi.sh
+          set +e
+          ci-phase4/run-uefi.sh "$efi" "$kernel"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 3 ]; then
+            echo "PHASE4-UEFI: COULD NOT RUN (this is not a PASS)." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          echo "PHASE4-UEFI: PASS" | tee -a "$GITHUB_STEP_SUMMARY"

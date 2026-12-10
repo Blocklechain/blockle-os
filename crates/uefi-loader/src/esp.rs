@@ -21,6 +21,7 @@
 
 use alloc::vec::Vec;
 use uefi::boot;
+use uefi::fs::FileSystem;
 use uefi::{cstr16, CStr16};
 
 /// Image and detached-signature filenames on the ESP, relative to the loader's
@@ -34,7 +35,11 @@ const SIGNATURE_PATH: &CStr16 = cstr16!("payload.sig");
 #[must_use]
 pub fn load() -> Option<(Vec<u8>, Vec<u8>)> {
     let handle = boot::image_handle();
-    let mut fs = boot::get_image_file_system(handle).ok()?;
+    // uefi 0.33: `get_image_file_system` returns a `ScopedProtocol<
+    // SimpleFileSystem>`; the ergonomic `read(path)` lives on the `fs::FileSystem`
+    // wrapper, which borrows the protocol.
+    let proto = boot::get_image_file_system(handle).ok()?;
+    let mut fs = FileSystem::new(proto);
 
     let image = fs.read(IMAGE_PATH).ok()?;
     let signature = fs.read(SIGNATURE_PATH).ok()?;

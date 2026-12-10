@@ -16,8 +16,12 @@
 #   * `publish = false`. It is internal tooling, not a shipped artifact.
 #
 # It depends on `pqverify` ONLY to verify the signatures it produces (the public
-# verify-only API, `pqverify::hss::verify`). No signing code is added to
-# `pqverify`; that crate stays verify-only. The signing lives here, labelled
+# verify-only API, `pqverify::hss::verify` and, for the Phase 4 kernel-module
+# lane, `pqverify::mldsa::verify_*`). No signing code is added to `pqverify`;
+# that crate stays verify-only. The ML-DSA *signing* for the module lane lives
+# here and comes from the `fips204` crate directly (host, `std`) — the same
+# crate and major version `pqverify` wraps for verification — never from
+# `pqverify`. The signing lives here, labelled
 # not-for-shipping, because LMS is a stateful scheme whose production signer
 # belongs in an HSM-backed service that owns the one-time-key counter durably —
 # which is explicitly not in this repository.
@@ -40,7 +44,27 @@ path = "src/main.rs"
 # tool emits before it writes it to disk — so a bug in the signer below, or a
 # mis-assembled image, is caught at pack time by the same code the device runs,
 # not discovered on the device. pqverify gains no signing capability from this.
-pqverify = { path = "../../crates/pqverify" }
+#
+# The `mldsa` feature (all three FIPS 204 tiers) is on so the Phase 4
+# kernel-module lane can self-verify every ML-DSA module container it emits
+# through the exact public API the kernel uses
+# (`pqverify::mldsa::verify_with_context`). This enables verification only;
+# `pqverify` still has no signing code.
+pqverify = { path = "../../crates/pqverify", features = ["mldsa"] }
+
+# ML-DSA (FIPS 204) signing for the Phase 4 kernel-module lane. Host-only,
+# `std`, `default-rng` for the hedged signer and OS-entropy key generation.
+# This is the SAME crate and major version `pqverify` wraps for verification
+# (`chain/crates/core` uses it too), so signer and verifier agree on the scheme
+# by construction. Signing lives here, outside the device TCB, and labelled
+# not-for-shipping: production ML-DSA signing is the chain's HSM-backed signer,
+# not this tool. `pqverify` gains nothing from this dependency.
+fips204 = { version = "0.4", features = [
+    "default-rng",
+    "ml-dsa-44",
+    "ml-dsa-65",
+    "ml-dsa-87",
+] }
 
 # The root-of-trust layout and anchor-digest code, by path. The tool computes
 # the OTP slot digests and the BRoT region bytes with the SAME functions the
