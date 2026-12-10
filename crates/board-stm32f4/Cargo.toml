@@ -1,0 +1,57 @@
+# Phase-2 board bring-up crate: STM32F405RGT6 (Cortex-M4F) verified-boot image.
+#
+# This is its OWN workspace (the bare `[workspace]` table below), on purpose and
+# for the same reason `bench/firmware` is: it is a `no_std`, `no_main`,
+# linker-script-bearing bare-metal image, and a root-workspace `cargo build
+# --workspace` on the host would try to link it for the host and fail. The root
+# workspace therefore does NOT list this crate as a member; it is built from its
+# own directory against the thumbv7em target pinned in `.cargo/config.toml`:
+#
+#     cd crates/board-stm32f4 && cargo build --release
+#
+# and run under QEMU's STM32F405 model:
+#
+#     qemu-system-arm -machine netduinoplus2 -nographic \
+#       -semihosting-config enable=on,target=native \
+#       -kernel target/thumbv7em-none-eabihf/release/board-stm32f4
+#
+# See README.md for the full bring-up and measurement procedure.
+[workspace]
+
+[package]
+name = "board-stm32f4"
+description = "STM32F405RGT6 (Cortex-M4F) Phase-2 verified-boot bring-up image: links the pqverify core, verifies an RFC 8554 vector against the real STM32F405 flash/SRAM map, refuses a tampered or wrong-key image, and reports stack/flash figures over semihosting. Measurement/reference image — not a product."
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+# The Phase-1 verifier, by path so the measurement describes the verifier in
+# this checkout rather than whatever is on crates.io. This image links the core
+# unmodified and reaches it only through its public API (`pqverify::hss`); it
+# does not fork, patch, or feature-gate the crate. `pqverify`'s own
+# `cfg(target_os = "none")` dependency table forces sha2's portable software
+# backend for this bare-metal target — no change needed here.
+pqverify = { path = "../pqverify" }
+
+# One binary: the board image. Unlike `bench/firmware` (one binary per measured
+# operation, so a per-operation `.text` delta is possible), this crate's job is
+# a single end-to-end bring-up — boot on the real map, verify, refuse tampering,
+# report — so it is one image.
+[[bin]]
+name = "board-stm32f4"
+path = "src/main.rs"
+
+# Deliberately identical to the root workspace's `[profile.release]`, including
+# `overflow-checks = true`. A size or stack number measured under a different
+# profile than the one that ships is a number about a build nobody runs. A
+# standalone workspace cannot inherit the root profile, so it is restated.
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = "s"
+overflow-checks = true
+debug = true          # DWARF only; does not reach FLASH, and `strip` is off so
+strip = false         # a driver / the TCG plugin can read the marker symbols.

@@ -1,0 +1,41 @@
+sample:
+  name: pqverify STM32F4 verified boot
+  description: >
+    Anchor a trust root and authorize a firmware image on the STM32F405 address
+    map, through the same LMS/HSS verifier a real boot stub would call: good
+    image boots via the XIP one-shot path and again via the flash reader; a
+    tampered image, an image signed under the wrong key, a swapped key blob, and
+    a failing flash read are each refused.
+
+# Twister finds Zephyr modules through the west manifest. This module's
+# zephyr/module.yml is at integration/zephyr inside blockle-os, not at the repo
+# root, so a `twister` run needs the module on the module path — either a
+# root-level zephyr/module.yml (four lines; see ../../README.md) or an absolute
+# -DZEPHYR_EXTRA_MODULES, which cannot be written here because it differs per
+# machine. A plain `west build` needs no manifest entry:
+#   west build -b netduino2 . -- -DZEPHYR_EXTRA_MODULES=<abs>/integration/zephyr
+tests:
+  sample.pqverify.stm32f4_verified_boot:
+    tags:
+      - crypto
+      - security
+      - boot
+    # netduino2 is Zephyr's STM32F405RG board and the Phase-2 target SoC. The
+    # nucleo/disco boards are real STM32F4 parts. NONE of these has been run for
+    # this sample — see README.md, "What has and has not been run".
+    platform_allow:
+      - netduino2
+      - nucleo_f429zi
+      - nucleo_f412zg
+      - stm32f4_disco
+    integration_platforms:
+      - netduino2
+    harness: console
+    harness_config:
+      type: one_line
+      # The sample prints PASSED only if every case — including the five that
+      # must be refused — behaved as documented. Matching "0 failures" rather
+      # than "PASSED" means a sample that stopped running cases early cannot
+      # pass this check.
+      regex:
+        - "PASSED \\([0-9]+ cases, 0 failures\\)"
