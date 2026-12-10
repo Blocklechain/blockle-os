@@ -604,6 +604,10 @@ What is covered:
   checksum shifts, and both parities of Merkle path step.
 * **Every single-bit mutation** of the Test Case 1 message (162 × 8 = 1,296)
   and signature (2644 × 8 = 21,152) is rejected — 22,448 cases, exhaustive, not
+* **HSS is exercised only at depth 2** (both official RFC 8554 vectors are
+  two-level; there is no multi-level vector and no signer in-tree). The
+  one-level path now has positive coverage, and levels >= 3 have build +
+  no-panic rejection coverage only.
   sampled. The default `cargo test` run covers a named subset touching every
   structural field plus a stride; the full sweep is the two `--ignored` tests.
 * Tampered and substituted public keys; cross-vector part swaps; truncation and
