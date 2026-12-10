@@ -1,0 +1,69 @@
+# Phase-3 signed-boot chain: STM32F405RGT6 (Cortex-M4F) two-stage verified boot.
+#
+# Its OWN cargo workspace (the bare `[workspace]` table below), for exactly the
+# reason `crates/board-stm32f4` and `integration/rot` are: it is a `no_std`,
+# `no_main`, linker-script-bearing bare-metal image, and a root-workspace
+# `cargo build --workspace` on the host would try to link it for the host and
+# fail. The root `Cargo.toml` therefore does NOT list this crate as a member; it
+# is built from its own directory against the thumbv7em target pinned in
+# `.cargo/config.toml`:
+#
+#     cd crates/boot-stm32f4 && cargo build --release
+#
+# and run under QEMU's STM32F405 model:
+#
+#     qemu-system-arm -machine netduinoplus2 -nographic \
+#       -semihosting-config enable=on,target=native \
+#       -kernel target/thumbv7em-none-eabihf/release/boot-stm32f4
+#
+# See README.md for the full chain-of-trust story and the honesty flags.
+#
+# This crate consumes `pqverify` through its public API only and does NOT modify
+# `crates/pqverify` or `crates/pqverify-ffi` (the one structural phase rule). It
+# wires the already-host-tested `blockle-rot` anti-rollback / root-of-trust layer
+# to the boot path and adds the Cortex-M handoff.
+[workspace]
+
+[package]
+name = "boot-stm32f4"
+description = "STM32F405RGT6 (Cortex-M4F) Phase-3 two-stage signed-boot chain: a write-protected stage-0 stub reads a software-modeled OTP root-of-trust digest, verifies the slot image through pqverify::hss and an anti-rollback counter via blockle-rot, and jumps to the verified stage-1 image only on success. Emulated bring-up image under QEMU netduinoplus2 — not a product; no fuse here is irreversible."
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+# The Phase-1 verifier, by path so the boot decision is checked against the
+# verifier in this checkout. Linked unmodified and reached only through its
+# public API (`pqverify::hss`, `pqverify::fi`); not forked, patched or
+# feature-gated. `pqverify`'s own `cfg(target_os = "none")` table forces sha2's
+# portable software backend for this bare-metal target.
+pqverify = { path = "../pqverify", version = "0.1.0" }
+
+# The anti-rollback + root-of-trust layer. Host-tested; this crate is the first
+# consumer that wires it to an actual boot flow. The `mock` feature pulls in
+# `blockle_rot::mock::MockOtp`, which is how the SOFTWARE-MODELED OTP region is
+# provided under emulation — and whose `BackendClass::SoftwareMock` propagates
+# into the boot log so the emulated OTP cannot masquerade as a hardware anchor.
+blockle-rot = { path = "../../integration/rot/blockle-rot", version = "0.1.0", features = ["mock"] }
+
+[[bin]]
+name = "boot-stm32f4"
+path = "src/main.rs"
+
+# Deliberately identical to the root workspace's `[profile.release]`, including
+# `overflow-checks = true`: a size or layout number measured under a different
+# profile than the one that ships is a number about a build nobody runs. A
+# standalone workspace cannot inherit the root profile, so it is restated.
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = "s"
+overflow-checks = true
+debug = true          # DWARF only; does not reach FLASH, and `strip` is off so
+strip = false         # a driver can read the stage-0/stage-1 split symbols.
+
+[profile.dev]
+panic = "abort"
+overflow-checks = true

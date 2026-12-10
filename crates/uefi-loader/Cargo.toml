@@ -1,0 +1,107 @@
+# Phase-3 x86-64 UEFI loader: locate -> verify -> hand off.
+#
+# This is its OWN workspace (the bare `[workspace]` table below), on purpose and
+# for the same reason `crates/board-stm32f4` and `bench/firmware` are: it is a
+# `no_std`, `no_main` image for a bare-metal firmware target
+# (`x86_64-unknown-uefi`), and a root-workspace `cargo build --workspace` on the
+# host would try to link it for the host and fail. The root workspace therefore
+# does NOT list this crate as a member; it is built from its own directory
+# against the target pinned in `.cargo/config.toml`:
+#
+#     cd crates/uefi-loader && cargo build --release
+#
+# producing `target/x86_64-unknown-uefi/release/blockle-boot-uefi.efi`, which
+# boots under QEMU + OVMF. See README.md and Makefile.
+#
+# It verifies through `pqverify`'s public API only and adds no signing anywhere.
+# It does NOT link `crates/boot`: that crate defines a `#[no_mangle] efi_main`
+# stub, and the `uefi` crate's `#[entry]` macro emits its own `efi_main`, so the
+# two would collide at link time. The verify-then-hand-off *decision* is
+# therefore re-expressed locally (src/decision.rs) with the same `#[must_use]`
+# discipline, over the same verifier core.
+[workspace]
+
+[package]
+name = "blockle-boot-uefi"
+description = "BlockleOS Phase-3 x86-64 UEFI loader: locates a detached-signed next-stage image, verifies it through the pqverify core (HSS for the firmware-style demo, ML-DSA for the kernel path), and reaches ExitBootServices/handoff only on a verified image. Reference/emulated bring-up image booted under QEMU + OVMF — not a product, and not a hardware root of trust."
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Blocklechain/blockle-os"
+homepage = "https://os.blockle.org"
+publish = false
+
+[[bin]]
+name = "blockle-boot-uefi"
+path = "src/main.rs"
+
+[dependencies]
+# The Phase-1 verifier, by path so the build describes the verifier in this
+# checkout rather than whatever is on crates.io. This loader links the core
+# unmodified and reaches it only through its public API (`pqverify::hss`,
+# `pqverify::fi`, and — behind the `mldsa` feature — `pqverify::mldsa`). It does
+# not fork, patch, or feature-gate the crate beyond selecting `mldsa`.
+pqverify = { path = "../pqverify" }
+
+# SHA-256 for the human-readable `payload.sha256` line only. `force-soft` is on
+# for two reasons: (1) it keeps one SHA-256 implementation across the whole
+# linked image — the same portable backend `pqverify` uses on bare metal — and
+# (2) it removes the runtime CPU-feature detection (CPUID dispatch) that the
+# accelerated backends do, which a loader should not perform before it has
+# decided anything. Same reasoning as `crates/boot` and `crates/pqverify`.
+sha2 = { version = "0.10", default-features = false, features = ["force-soft"] }
+
+# UEFI boot services. `no_std`. Pinned to an exact version because this crate is
+# written against that version's API surface (entry macro, `uefi::boot` free
+# functions, `uefi::system::with_stdout`, `boot::exit_boot_services`); a floated
+# version could land a breaking API change and this crate cannot be
+# compile-checked here. default-features off so the `qemu` feature (which turns
+# a panic into an isa-debug-exit) is NOT pulled in silently; the panic handler,
+# allocator, and logger the loader relies on are named explicitly.
+uefi = { version = "=0.33.0", default-features = false, features = [
+    "alloc",
+    "global_allocator",
+    "logger",
+    "panic_handler",
+] }
+
+# The `log` facade the `uefi` logger drives. Output goes to the UEFI console,
+# which OVMF mirrors to the 16550 serial port, so `-serial stdio` makes every
+# line gate-readable.
+log = { version = "0.4", default-features = false }
+
+[features]
+default = []
+
+# The ML-DSA kernel-path verification demo, in addition to the HSS firmware-path
+# demo that is always built. ML-DSA is what the Blockle chain signs with and is
+# the right choice on x86-64 where RAM is not the constraint; it stays optional
+# because the HSS demo is the honest zero-new-crypto default (RFC 8554 Appendix
+# F known-answer vectors), and ML-DSA needs a signed fixture to exercise.
+mldsa = ["pqverify/mldsa"]
+
+# Attempt to load the next-stage image + detached signature from the EFI System
+# Partition (Simple File System protocol) before falling back to the embedded
+# RFC 8554 vector. OFF by default so the gate build is the self-contained,
+# always-reproducible embedded path; the ESP path is the "real firmware" shape
+# and is documented as best-effort bring-up.
+esp = []
+
+# QEMU's `isa-debug-exit` device, so a boot can end with a status a shell can
+# read instead of only a serial marker. Separate feature so no path that writes
+# an I/O port for a test's benefit is present unless a test asked for it.
+qemu-exit = []
+
+# A standalone workspace cannot inherit the root `[profile.release]`, so it is
+# restated to match — a size figure measured under a different profile than the
+# one that ships is a number about a build nobody runs.
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = "s"
+overflow-checks = true
+
+[profile.dev]
+panic = "abort"
+overflow-checks = true
