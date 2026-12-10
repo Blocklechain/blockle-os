@@ -1,0 +1,147 @@
+# Phase-2 STM32F4 bring-up: boot the board image on the real STM32F405 map.
+#
+# CI for docs/phase2-stm32f4.md's headline claim — the one the generic
+# size/stack bench (mps2-an386) cannot make: that a board image LINKS against
+# the real STM32F405 flash/SRAM map, BOOTS from the 0x00000000 flash alias on
+# QEMU's faithful `stm32f405_soc` model (machine `netduinoplus2`), VERIFIES the
+# RFC 8554 vectors, and REFUSES a tampered / wrong-key image. The verdict is
+# read from the board's own semihosting output by ci-phase2/run-qemu.sh.
+#
+# What this establishes: functional correctness on the part's address map,
+# under emulation, on a machine nobody here owns.
+#
+# What it does NOT establish, and no amount of QEMU could: cycles, wall-clock,
+# energy, flash wait states / the ART accelerator, real OTP-lock and
+# write-protect semantics, or glitch resistance. Those stay `not measured`
+# until a board and a current-sense bench exist — see §5 of the plan doc.
+#
+# ---------------------------------------------------------------------------
+# What the integrator must wire (parallel-lane handoff)
+# ---------------------------------------------------------------------------
+#
+# This workflow builds and runs "the board crate" — the per-part STM32F405
+# binary produced by the sibling Phase-2 lanes (its own linker script + a
+# no_std bin that calls blockle_boot::authorize / pqverify::hss::verify over the
+# XIP slot). That crate's manifest path and binary name are NOT known to this
+# lane, so they are env vars with placeholder defaults below. The integrator
+# sets BOARD_MANIFEST and BOARD_BIN to match whatever the board-crate lane
+# actually produced. Until they are set correctly, the "Resolve board crate"
+# step fails loudly with instructions rather than passing green.
+
+name: phase2-stm32f4
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ci-phase2/**"
+      - ".github/workflows/phase2-stm32f4.yml"
+      - "docs/phase2-stm32f4.md"
+      - "crates/boot/**"
+      - "crates/pqverify/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - "ci-phase2/**"
+      - ".github/workflows/phase2-stm32f4.yml"
+      - "docs/phase2-stm32f4.md"
+      - "crates/boot/**"
+      - "crates/pqverify/**"
+  workflow_dispatch: {}
+
+concurrency:
+  group: phase2-stm32f4-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "2"
+
+  # --- the parallel-lane handoff knobs (see the header comment) -------------
+  # Manifest of the STM32F405 board crate the sibling lanes produce.
+  BOARD_MANIFEST: crates/board-stm32f4/Cargo.toml
+  # The [[bin]] name inside that crate whose ELF should be booted.
+  BOARD_BIN: board-stm32f4
+  # This part's instruction set. The STM32F405 is a specialisation of the
+  # existing thumbv7em-none-eabihf target with a real memory map, not a new
+  # triple (plan §1).
+  BOARD_TARGET: thumbv7em-none-eabihf
+  # QEMU machine: the faithful STM32F405 SoC model (plan §2).
+  QEMU_MACHINE: netduinoplus2
+  # Everything the board crate builds into goes here, so the ELF is at a
+  # deterministic path regardless of whether the crate is its own workspace.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target/phase2
+
+jobs:
+  boot-on-stm32f405:
+    name: boot + verify on netduinoplus2 (STM32F405 map)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The thumbv7em target. rust-toolchain.toml already pins it, so rustup
+      # installs it on the first cargo invocation; `rustup target add` here is
+      # explicit and idempotent so the setup is legible on its own.
+      - name: Install the Cortex-M4F target
+        run: |
+          rustup target add "$BOARD_TARGET"
+          rustc --version
+          rustup target list --installed | grep "$BOARD_TARGET"
+
+      - name: Install QEMU (qemu-system-arm)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          qemu-system-arm --version | head -1
+
+      # Half of the plan's "confirm on first boot" rule: the machine has to be
+      # modelled in THIS QEMU build before a boot on it means anything.
+      - name: Confirm QEMU models the STM32F405 machine
+        run: |
+          if ! qemu-system-arm -machine help | grep -qiw "$QEMU_MACHINE"; then
+            echo "::error::qemu-system-arm does not model '$QEMU_MACHINE' in this build"
+            qemu-system-arm -machine help | grep -i stm32f4 || true
+            exit 1
+          fi
+          qemu-system-arm -machine help | grep -iw "$QEMU_MACHINE"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: phase2-stm32f4
+
+      # Fail with instructions if the board crate the sibling lanes own is not
+      # wired up, rather than letting `cargo build` emit a less obvious error.
+      - name: Resolve board crate
+        run: |
+          if [ ! -f "$BOARD_MANIFEST" ]; then
+            echo "::error::board crate manifest not found at '$BOARD_MANIFEST'."
+            echo "Set BOARD_MANIFEST (and BOARD_BIN) in .github/workflows/phase2-stm32f4.yml"
+            echo "to the STM32F405 board crate produced by the sibling Phase-2 lanes."
+            exit 1
+          fi
+          echo "Using board crate: $BOARD_MANIFEST (bin: $BOARD_BIN)"
+
+      - name: Build the board image for the STM32F405 map
+        run: |
+          cargo build --release \
+            --manifest-path "$BOARD_MANIFEST" \
+            --target "$BOARD_TARGET" \
+            --bin "$BOARD_BIN"
+
+      - name: Locate the linked ELF
+        id: elf
+        run: |
+          image="$CARGO_TARGET_DIR/$BOARD_TARGET/release/$BOARD_BIN"
+          if [ ! -f "$image" ]; then
+            echo "::error::expected ELF not found at $image"
+            find "$CARGO_TARGET_DIR/$BOARD_TARGET/release" -maxdepth 1 -type f 2>/dev/null || true
+            exit 1
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          ls -l "$image"
+
+      # The actual Phase-2 claim: boot it on the real map and read the verdict.
+      - name: Boot on netduinoplus2 and read the semihosting verdict
+        run: |
+          chmod +x ci-phase2/run-qemu.sh
+          ci-phase2/run-qemu.sh "${{ steps.elf.outputs.image }}"

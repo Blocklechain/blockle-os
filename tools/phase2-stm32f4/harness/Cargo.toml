@@ -1,0 +1,43 @@
+# Per-board measurement harness for the STM32F405 / netduinoplus2 Phase-2
+# bring-up.
+#
+# Deliberately NOT a member of the root workspace (note the empty `[workspace]`
+# table at the bottom, the same device `tools/fi-codegen-probe` uses). Two
+# reasons:
+#
+#   1. It keeps Phase-2 scaffolding from perturbing the root workspace while
+#      several lanes are being built in parallel — nothing here edits a shared
+#      manifest.
+#   2. It is a host (`std`) tool, like `bench`, and has no business in the
+#      bare-metal default-members set.
+#
+# It links `pqverify` by path for its `selfcheck` subcommand only, through the
+# crate's real public API (`pqverify::hss::verify`, `pqverify::hss::levels`).
+# It never modifies, forks or vendors the verifier.
+[package]
+name = "blockle-os-phase2-stm32f4-harness"
+description = "Parses a netduinoplus2/STM32F405 board image and its QEMU semihosting output into flash, stack high-water and instructions-per-verification. Refuses cycles, wall-clock and energy. Host tool."
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Blocklechain/blockle-os"
+homepage = "https://os.blockle.org"
+publish = false
+
+[[bin]]
+name = "phase2-stm32f4-harness"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Used only by the `selfcheck` subcommand, to confirm through the UNMODIFIED
+# verifier that the RFC 8554 Appendix F vectors the firmware claims to verify
+# actually verify. Default features: LMS/HSS only, the STM32F4 default path.
+pqverify = { path = "../../../crates/pqverify" }
+
+# Standalone: not part of the root workspace. See the header comment.
+[workspace]

@@ -26,7 +26,8 @@ FFI_INCLUDE := crates/pqverify-ffi/include
 CC ?= cc
 
 .PHONY: help build-all build-host build-bare test test-c test-exhaustive \
-        verify-codegen lint fmt fmt-check measure run-qemu doc clean ci
+        verify-codegen lint fmt fmt-check measure run-qemu phase2-board \
+        doc clean ci
 
 help:
 	@echo "BlockleOS — make targets"
@@ -41,6 +42,7 @@ help:
 	@echo "  lint             clippy with the no-panic lints denied, every target"
 	@echo "  fmt / fmt-check  rustfmt"
 	@echo "  measure          host throughput and cross-target size"
+	@echo "  phase2-board     build+boot the STM32F405 (netduinoplus2) image, read its verdict"
 	@echo "  run-qemu         not wired up yet; prints why"
 	@echo "  doc              rustdoc for the workspace"
 	@echo "  ci               fmt-check + lint + build-all + test + test-c"
@@ -138,6 +140,35 @@ run-qemu:
 	@echo
 	@echo "The per-target runners themselves are in .cargo/config.toml, so"
 	@echo "'cargo run --target $(M0)' works on the firmware images directly."
+
+# -- phase 2: STM32F405 board bring-up ---------------------------------------
+
+# Build the Phase-2 board image for the real STM32F405 map and boot it under
+# QEMU's faithful stm32f405_soc model (machine netduinoplus2), then read the
+# PASS/FAIL verdict from its semihosting output via ci-phase2/run-qemu.sh.
+#
+# Tolerant in the bench style: if the cross target or QEMU is absent it says so
+# and does NOT fail the invocation, because "could not run" must never read as
+# "passed" and must never read as "broke the tree". The board crate is its own
+# workspace (like bench/firmware), so it is built from its own directory with a
+# dedicated CARGO_TARGET_DIR to avoid contending with a host build's lock.
+BOARD_DIR      := crates/board-stm32f4
+BOARD_BIN      := board-stm32f4
+BOARD_TARGETDIR?= $(CURDIR)/target/phase2
+phase2-board:
+	@if ! rustup target list --installed 2>/dev/null | grep -q '^$(M4)$$'; then \
+	    echo "phase2-board: not measured — rust target $(M4) is not installed"; \
+	    echo "  (install with: rustup target add $(M4))"; \
+	    exit 0; \
+	fi
+	cd $(BOARD_DIR) && CARGO_TARGET_DIR=$(BOARD_TARGETDIR) cargo build --release
+	@elf=$(BOARD_TARGETDIR)/$(M4)/release/$(BOARD_BIN); \
+	if ! command -v qemu-system-arm >/dev/null 2>&1; then \
+	    echo "phase2-board: built $$elf, but QEMU is absent — boot not measured"; \
+	    echo "  (install qemu-system-arm to run the netduinoplus2 boot+verify)"; \
+	    exit 0; \
+	fi; \
+	bash ci-phase2/run-qemu.sh "$$elf"
 
 # -- misc --------------------------------------------------------------------
 

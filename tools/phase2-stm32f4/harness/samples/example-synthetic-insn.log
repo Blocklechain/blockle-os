@@ -1,0 +1,15 @@
+BENCHFW 1
+target=thumbv7em-none-eabihf
+op=hss_verify_rfc8554_tc1
+status=0
+paint_hi=0x2001ff00
+dirty_lo=0x2001f700
+stack_bytes=2048
+window_bytes=129024
+headroom_bytes=320
+saturated=0
+stack_top=0x20020000
+dwt_cycles=unavailable
+dwt_reason=emulator-no-pipeline-model
+END
+INSNCOUNT insns=5000000 windows=1 active=0
