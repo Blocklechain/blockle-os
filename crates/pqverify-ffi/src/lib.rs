@@ -757,6 +757,11 @@ pub unsafe extern "C" fn pqverify_hss_verify(
 /// and several kilobytes of working stack, so it is off by default and is not
 /// the scheme for a part with 8 KB of SRAM. Use LMS there.
 ///
+/// Unlike the LMS C path (pqverify_lms_verify), this ML-DSA path performs no
+/// redundant double-verification fault mitigation. ML-DSA's target is the
+/// kernel tier (x86-64, ample RAM), not the glitch-exposed microcontroller the
+/// LMS redundant path in fi.rs was written for.
+///
 /// # Safety
 ///
 /// As pqverify_lms_verify().

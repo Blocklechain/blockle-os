@@ -454,3 +454,74 @@ fn ml_dsa_is_absent_unless_compiled_in() {
         );
     }
 }
+
+
+// ---------------------------------------------------------------------------
+// Phase 1 audit follow-up: coverage the two official 2-level vectors miss
+// ---------------------------------------------------------------------------
+
+/// A one-level HSS key (`levels = 1`) is the documented small-device issuance,
+/// but neither official vector is one level, so the `signed_keys == 0` path in
+/// `hss::verify` (the per-level loop body never runs) had no positive coverage.
+///
+/// Build a valid one-level HSS from official data: in two-level TC1 the *child*
+/// key signs the real message — that is exactly what `final_sig` is — so
+/// `[levels=1] || child` with `[Nspk=0] || final_sig` is a complete, correct
+/// one-level HSS over `TC1_MSG`. Nothing is invented.
+#[test]
+fn one_level_hss_built_from_official_data_verifies() {
+    let (_top, _sig0, child, final_sig) = split_two_level(TC1_PUB, TC1_SIG);
+    let mut pk = vec![0, 0, 0, 1];
+    pk.extend_from_slice(&child);
+    let mut sig = vec![0, 0, 0, 0];
+    sig.extend_from_slice(&final_sig);
+    assert_eq!(hss::verify(&pk, TC1_MSG, &sig), Ok(()));
+}
+
+/// The one-level positive test must not pass vacuously: a tampered signature
+/// is rejected.
+#[test]
+fn one_level_hss_rejects_a_tampered_signature() {
+    let (_top, _sig0, child, final_sig) = split_two_level(TC1_PUB, TC1_SIG);
+    let mut pk = vec![0, 0, 0, 1];
+    pk.extend_from_slice(&child);
+    let mut sig = vec![0, 0, 0, 0];
+    sig.extend_from_slice(&final_sig);
+    let last = sig.len() - 1;
+    sig[last] ^= 0x01;
+    assert!(hss::verify(&pk, TC1_MSG, &sig).is_err());
+}
+
+/// Multi-level HSS (L >= 3) has no official vector and no signer here, so it
+/// cannot be positively verified. But the per-level cursor-advance loop must
+/// still reject a malformed >=3-level blob cleanly — an error, never a panic
+/// (the no-panic contract) and never an accept. Assemble a structurally
+/// plausible 3-level signature (Nspk = 2, so the loop runs twice) from official
+/// fields and assert rejection.
+#[test]
+fn multi_level_hss_is_rejected_without_panicking() {
+    let (top, sig0, child, final_sig) = split_two_level(TC1_PUB, TC1_SIG);
+    let mut pk = vec![0, 0, 0, 3];
+    pk.extend_from_slice(&top);
+    let mut sig = vec![0, 0, 0, 2];
+    sig.extend_from_slice(&sig0);
+    sig.extend_from_slice(&child);
+    sig.extend_from_slice(&sig0);
+    sig.extend_from_slice(&child);
+    sig.extend_from_slice(&final_sig);
+    assert!(hss::verify(&pk, TC1_MSG, &sig).is_err());
+}
+
+/// Cross-scheme parse confusion: the LMS/HSS entry points must reject an
+/// ML-DSA-44 public key (1312 bytes, whose leading four bytes are not an
+/// LMS/HSS typecode) with an error, never `Ok` or a panic. The reverse
+/// direction (ML-DSA rejecting an LMS key) lives in the feature-gated mldsa
+/// tests.
+#[test]
+fn lms_and_hss_reject_an_ml_dsa_shaped_key() {
+    let mldsa_pk = [0u8; 1312];
+    let mldsa_sig = [0u8; 2420];
+    assert!(hss::verify(&mldsa_pk, TC1_MSG, &mldsa_sig).is_err());
+    assert!(lms::public_key_len(&mldsa_pk).is_err());
+    assert!(lms::signature_len(&mldsa_sig).is_err());
+}
