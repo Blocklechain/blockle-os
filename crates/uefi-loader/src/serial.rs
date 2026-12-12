@@ -120,6 +120,41 @@ pub fn write_dec(mut value: usize) {
     }
 }
 
+/// Write a `u64` in lowercase hexadecimal, allocation-free, with no leading
+/// zeros and no `0x` prefix (the caller prints the prefix). Used by the Phase-4
+/// kernel handoff to report load addresses after `ExitBootServices`, where the
+/// allocator and the `log` facade are gone. Only compiled for that path so the
+/// default Phase-3 gate build carries no unused code.
+#[cfg(feature = "kernel-handoff")]
+pub fn write_hex(mut value: u64) {
+    if value == 0 {
+        put(b'0');
+        return;
+    }
+    // 16 nibbles is the most a u64 needs.
+    let mut digits = [0_u8; 16];
+    let mut count = 0_usize;
+    while value > 0 {
+        // `value & 0xf` is 0..=15, so `as u8` cannot truncate.
+        #[allow(clippy::cast_possible_truncation)]
+        let nibble = (value & 0xf) as u8;
+        if let Some(slot) = digits.get_mut(count) {
+            *slot = if nibble < 10 {
+                b'0'.wrapping_add(nibble)
+            } else {
+                b'a'.wrapping_add(nibble - 10)
+            };
+        }
+        count = count.saturating_add(1);
+        value >>= 4;
+    }
+    for index in (0..count).rev() {
+        if let Some(digit) = digits.get(index) {
+            put(*digit);
+        }
+    }
+}
+
 /// QEMU's `isa-debug-exit` port and exit values, compiled only with the
 /// `qemu-exit` feature so no I/O-port exit path exists in a build a test did not
 /// ask for. QEMU exits with `(value << 1) | 1`, so these become process

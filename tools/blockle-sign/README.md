@@ -119,6 +119,61 @@ The payload and its detached signature are separate records, handed to
 "is valid" bit: validity is the signature verifying under the anchored key, and
 nothing weaker.
 
+## Phase 4 — ML-DSA-signed kernel modules (EMULATED, not-for-shipping)
+
+The `module*` subcommands extend the **same `BLKIMG1` container** to carry a
+signed, loadable kernel module/driver for the Phase 4 kernel's PQ-verified
+module loader. A module is a `BLKIMG1` file with `key_kind = 3` (ML-DSA-44; 4/5
+for the larger tiers) and these records:
+
+```
+PAYLOAD     (0x0001)  the relocatable module image the signature covers
+MODULE_META (0x0010)  fixed-layout, signed-over metadata (93 bytes):
+                        magic "BMOD" | meta ver | target ABI | capability bits
+                        | init offset | exit offset | payload len
+                        | payload SHA-256 | name len | name[32]
+SIGNATURE   (0x0002)  detached ML-DSA signature over PAYLOAD || MODULE_META,
+                      under the context string "BlosMod1" (MODULE_CONTEXT),
+                      length == the tier signature length (2420 for ML-DSA-44)
+PUBLIC_KEY  (0x0003)  informational copy of the signer's key (the kernel trusts
+                      its own compiled-in root, never a key carried in the image)
+```
+
+The signed message is `PAYLOAD || MODULE_META` (the two record *values*,
+PAYLOAD first); the kernel rebuilds the same bytes and verifies through
+`pqverify::mldsa::verify_with_context` under `MODULE_CONTEXT`. `MODULE_CONTEXT`
+(`b"BlosMod1"`) must equal the kernel's constant, and is deliberately distinct
+from `pqverify::mldsa::CHAIN_TX_CONTEXT` (`b"BlklTxV1"`), so a chain transaction
+does not verify as a module and vice versa.
+
+ML-DSA signing here comes from the `fips204` crate directly (host, `std`) — the
+same crate `pqverify` wraps — and **no signing is added to `pqverify`**. Keys
+are generated with FIPS 204 `keygen_from_seed` (deterministic, so the kernel can
+compile in a stable trust root). The signer is **not-for-shipping**: production
+ML-DSA signing is the chain's HSM-backed signer, not this tool, and the kernel
+it feeds is **QEMU-emulated**. No cycle, wall-clock, or energy figure is emitted.
+
+```
+# the demo set: good module + the negatives the loader must refuse,
+# plus the trust-root public key and its digest
+cargo run --manifest-path tools/blockle-sign/Cargo.toml -- \
+    module --out phase4-module-artifacts --tier 44
+
+# sign one payload as a loadable module
+cargo run --manifest-path tools/blockle-sign/Cargo.toml -- \
+    module-keygen --out-key mod.key --tier 44
+cargo run --manifest-path tools/blockle-sign/Cargo.toml -- \
+    module-sign --key mod.key --payload driver.bin --out driver.blki \
+    --name my-driver --cap console --cap timer --counter 1
+```
+
+The `module` demo emits `module-good.bin` (AUTHORIZED) and five refusals —
+`module-unsigned.bin` (BadEncoding), `module-tampered-payload.bin`,
+`module-tampered-meta.bin`, `module-wrongkey.bin` (all InvalidSignature) and
+`module-rolledback.bin` (anti-rollback floor) — plus `module-root-pubkey.bin`,
+`module-root-digest.hex`, `module-wrongkey-pubkey.bin` and `manifest.json`.
+Every container is self-verified at pack time through `pqverify::mldsa`.
+
 ## Building and testing (the integrator runs these)
 
 ```

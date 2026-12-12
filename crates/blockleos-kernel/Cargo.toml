@@ -1,0 +1,98 @@
+[package]
+name = "blockleos-kernel"
+description = "BlockleOS Phase-4 kernel (x86_64-unknown-none): PVH/UEFI entry, serial console, PQ-verified module loader (ML-DSA, via pqverify), W^X, and the #[must_use] load-permission gate."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+
+[lib]
+# A library first, so the pure logic — the module container parser, the verifier
+# gate, the frame allocator, the boot-info types — type-checks and unit-tests on
+# the host with no cross toolchain and no linker script. The hardware-touching
+# modules (`hw::*`) are `cfg`'d to `target_os = "none"` and vanish on the host,
+# exactly as `crates/boot`'s x86 module does.
+crate-type = ["rlib"]
+
+# The bootable x86-64 kernel image.
+#
+# `required-features` keeps every ordinary cross build to a plain type-check of
+# the library: only `make -C crates/blockleos-kernel image` (which supplies the
+# linker script and `-C relocation-model=static`, as `crates/boot` does) builds
+# something that boots. Mirrors `crates/boot`'s `pvh-stub` arrangement.
+[[bin]]
+name = "blockle-kernel"
+path = "src/bin/kernel.rs"
+required-features = ["kernel-bin"]
+
+[dependencies]
+# The verifier core. Consumed through its public API only; never modified.
+# `--features mldsa` is the normal kernel configuration (see `default`): on
+# x86-64 RAM is not the constraint, and ML-DSA is what the Blockle chain signs
+# with, so the kernel's module trust root is ML-DSA.
+pqverify = { workspace = true }
+
+# The payload / self-measurement hash. Same crate and version as the verifier
+# core's, so a BlockleOS build has one SHA-256 implementation in it, not two.
+sha2 = { workspace = true }
+
+# Reused from the proven PVH boot stub: the `arch.rs` 32-bit→long-mode
+# trampoline and its PVH ELF note (so `_blockle_start32` → `blockle_boot_main`
+# works unchanged), the 16550 UART console, the self-measurement, the image
+# bounds, the boot-stack measurement, and the QEMU exit device. Default features
+# off; `qemu-exit` is pulled in by the `kernel-bin` feature below.
+blockle-boot = { path = "../boot", default-features = false }
+
+# Host-only signer for the self-contained QEMU demo module (the positive
+# control). Optional and pulled in only by `demo-sign`; `pqverify` stays
+# verify-only. Same crate and major version as `crates/boot`'s attestation path.
+# NOT a shipping signer — production module signing is the chain's HSM signer.
+fips204 = { workspace = true, optional = true, features = ["ml-dsa-44"] }
+
+# On bare metal, force sha2's portable software backend — the same two reasons
+# as `pqverify` and `crates/boot`: the SHA-NI backend needs SSE the kernel
+# target is built without, and the dispatcher runs CPUID before the platform is
+# up.
+[target.'cfg(target_os = "none")'.dependencies]
+sha2 = { workspace = true, features = ["force-soft"] }
+
+[dev-dependencies]
+# Host-only: the gate tests sign real ML-DSA-44 modules so that
+# `authorize_module` is exercised end to end against a correctly-signed module
+# and all four negative controls. Dev-dependencies never enter the device build
+# graph.
+fips204 = { workspace = true, features = ["ml-dsa-44"] }
+
+[features]
+# ML-DSA on by default: the normal kernel configuration.
+default = ["mldsa"]
+
+# ML-DSA verification in `pqverify`. Needed to authorize a module.
+mldsa = ["pqverify/mldsa"]
+
+# The allocator-free `BLKIMG1` module-container encoder (no cryptography). Split
+# from `demo-sign` so the host tests can build containers without `fips204`.
+encode = []
+
+# Produce a correctly-signed demo module in-image for the QEMU positive control.
+# Pulls in `fips204`. Clearly NOT for shipping — the seed is a constant in the
+# image, exactly like `crates/boot`'s `DEVELOPMENT_SEED`.
+demo-sign = ["dep:fips204", "encode", "mldsa"]
+
+# QEMU's `isa-debug-exit` device, so a boot ends with a status a shell can read.
+# Kept separate from `kernel-bin` for the same reason `crates/boot` keeps it
+# separate from `pvh-stub`: no hardware image should contain an I/O-port write
+# that exists only for a test harness.
+qemu-exit = ["blockle-boot/qemu-exit"]
+
+# Expose the test-only `VerifiedModule` constructor used by the glitched-verdict
+# negative control. Not part of the shipping surface.
+harness = []
+
+# Everything the bootable QEMU image needs.
+kernel-bin = ["demo-sign", "qemu-exit", "harness", "mldsa"]
+
+[package.metadata.docs.rs]
+all-features = true

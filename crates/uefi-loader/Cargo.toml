@@ -87,6 +87,13 @@ mldsa = ["pqverify/mldsa"]
 # and is documented as best-effort bring-up.
 esp = []
 
+# Phase-4 kernel handoff: after verify + ExitBootServices, load the verified
+# kernel ELF's PT_LOAD segments, consume the returned memory map into a
+# BootInfo, and jump to the kernel entry. OFF by default so the Phase-3 gate
+# build is byte-for-byte unchanged; composes with `esp` (kernel staged on the
+# ESP) and `mldsa` (ML-DSA kernel signing). No new dependencies.
+kernel-handoff = []
+
 # QEMU's `isa-debug-exit` device, so a boot can end with a status a shell can
 # read instead of only a serial marker. Separate feature so no path that writes
 # an I/O port for a test's benefit is present unless a test asked for it.

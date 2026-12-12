@@ -40,6 +40,17 @@
 //!   HSM-backed service, not a thing to put next to a verifier. See
 //!   [`signer`]'s module docs.
 //!
+//! * **Phase 4 kernel modules (`module` / `mldsa_signer`, emulated).** The
+//!   `module` subcommands emit **ML-DSA-signed kernel modules/drivers** in the
+//!   `BLKIMG1` container extended with a fixed-layout [`module::ModuleMeta`]
+//!   record, plus the kernel **trust root** (a public key and its digest). The
+//!   ML-DSA signing comes from the `fips204` crate directly (host, `std`) — the
+//!   same crate `pqverify` wraps — and every container is self-verified at pack
+//!   time through [`pqverify::mldsa::verify_with_context`], the exact code the
+//!   kernel runs. The signer is **not-for-shipping** and the kernel it feeds is
+//!   QEMU-emulated; no cycle/energy figure is emitted. See [`module`] and
+//!   [`module_demo`].
+//!
 //! # Honesty
 //!
 //! Everything this tool emits that models one-time-programmable memory, fuses,
@@ -51,6 +62,9 @@
 
 pub mod image;
 pub mod manifest;
+pub mod mldsa_signer;
+pub mod module;
+pub mod module_demo;
 pub mod provision;
 pub mod signer;
 pub mod vectors;
