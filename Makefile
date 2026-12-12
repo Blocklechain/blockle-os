@@ -27,7 +27,8 @@ CC ?= cc
 
 .PHONY: help build-all build-host build-bare test test-c test-exhaustive \
         verify-codegen lint fmt fmt-check measure run-qemu phase2-board \
-        phase3-mcu phase3-uefi phase4-kernel phase4-uefi doc clean ci
+        phase3-mcu phase3-uefi phase4-kernel phase4-uefi phase5-translog \
+        phase5-log doc clean ci
 
 help:
 	@echo "BlockleOS — make targets"
@@ -47,6 +48,8 @@ help:
 	@echo "  phase3-uefi      build+boot the x86-64 UEFI loader under OVMF, read its verdict"
 	@echo "  phase4-kernel    build+boot the x86-64 kernel via PVH -kernel, read its verdict"
 	@echo "  phase4-uefi      build+boot the kernel end-to-end under OVMF (loader verifies+loads), read its verdict"
+	@echo "  phase5-translog  test the RFC 6962 log verifier (crates/translog) + build it for every bare target"
+	@echo "  phase5-log       test the host-side log tool (tools/blockle-log) + verify its fixtures through translog"
 	@echo "  run-qemu         not wired up yet; prints why"
 	@echo "  doc              rustdoc for the workspace"
 	@echo "  ci               fmt-check + lint + build-all + test + test-c"
@@ -248,6 +251,51 @@ phase3-uefi:
 KERNEL_FEATURES := kernel-bin
 KERNEL_LDSCRIPT := crates/boot/link/pvh-x86_64.ld
 include ci-phase4/makefile-targets.mk
+
+# -- phase 5: the device-side transparency-log verifier (crates/translog) ----
+#
+# Phase 5 adds a pure verifier crate, not a bootable image, so this target is a
+# plain cargo wrapper rather than a QEMU runner — but it keeps the same honesty
+# discipline as the earlier phases: the host tests and the RFC 6962 cross-check
+# (tests/rfc6962.rs builds an independent reference tree and feeds its proofs to
+# the crate) are REQUIRED and fail the invocation if they fail; the cross-target
+# builds are tolerant, so a toolchain without a given bare target says so and
+# does NOT read as a pass. translog consumes pqverify through its public API
+# only and never builds or modifies it here. No QEMU, and NO measured numbers:
+# flash/stack/cycle/energy for translog are "not measured" until a bench rig
+# links it, exactly as the README states for everything unmeasured.
+.PHONY: phase5-translog
+phase5-translog:
+	cargo test -p translog
+	cargo test -p translog --features mldsa
+	@for target in $(BARE_TARGETS); do \
+	    if rustup target list --installed 2>/dev/null | grep -q "^$$target$$"; then \
+	        echo "==> build translog $$target"; \
+	        cargo build -p translog --target $$target || exit 1; \
+	    else \
+	        echo "phase5-translog: $$target not installed — cross build not run"; \
+	        echo "  (install with: rustup target add $$target)"; \
+	    fi; \
+	done
+	@echo
+	@echo "phase5-translog: RFC 6962 inclusion/consistency + STH tests pass on the host"
+	@echo "and translog builds for every installed bare-metal target."
+
+# The HOST side of Phase 5: tools/blockle-log builds a local RFC 6962 tree, signs
+# an STH (reusing the blockle-sign LMS/ML-DSA signer), and emits inclusion and
+# consistency proofs in exactly the wire format translog consumes. It is a
+# standalone std crate (its own workspace), NOT a member of the cross-compiled
+# root workspace, so it can never perturb translog's no_std feature resolution.
+# The tests run the real binary and verify every emitted proof + STH through the
+# device verifier translog. This operates a LOCAL log only; a real public
+# witnessed log is design only / not built.
+.PHONY: phase5-log
+phase5-log:
+	cd tools/blockle-log && cargo test
+	@echo
+	@echo "phase5-log: the host log tool's proofs and STHs (LMS + ML-DSA-44) all"
+	@echo "verify through the device verifier translog. LOCAL log only; a public"
+	@echo "witnessed log is design only / not built."
 
 # -- misc --------------------------------------------------------------------
 

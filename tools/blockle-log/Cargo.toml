@@ -1,0 +1,89 @@
+# blockle-log — the BlockleOS host-side transparency-log tool.
+#
+# WHERE THIS SITS IN THE TRUST BOUNDARY
+# -------------------------------------
+# This crate is OUTSIDE the device trusted computing base, structurally and on
+# purpose — the exact posture as `tools/blockle-sign`:
+#
+#   * `std` and a host target only. It is NEVER cross-built for `thumbv*` or
+#     `x86_64-unknown-none`, and it is never linked into a device image. The
+#     device piece is `crates/translog`, which only VERIFIES; this tool is the
+#     log operator's side (build the tree, sign the head, emit proofs).
+#
+#   * It is deliberately NOT a member of the root workspace. The empty
+#     `[workspace]` table at the bottom detaches it, the same way
+#     `tools/blockle-sign`, `tools/fi-codegen-probe` and `integration/rot`
+#     detach themselves. This is required: making a `std` binary a member of the
+#     cross-compiled root workspace risks resolver-v2 feature unification pulling
+#     `std`-enabled features into `translog`, whose whole point is `no_std`. So
+#     `blockle-log` stays standalone and `cargo build` at the repo root does not
+#     touch it. (Said plainly, per the task: standalone crate, not a workspace
+#     member, so the embedded targets cannot be perturbed by it.)
+#
+#   * `publish = false`. Internal tooling, not a shipped artifact.
+#
+# HONESTY
+# -------
+# This tool builds a *local* RFC 6962 Merkle tree and signs a head over it. It
+# does NOT operate a public, witnessed transparency log: there is no server, no
+# gossip, no witness/co-signer set, no published root. Operating a real public
+# log is organizational, not code, and is DESIGN ONLY / NOT BUILT. Nothing this
+# tool emits should be read as a claim that a public log exists.
+[package]
+name = "blockle-log"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Blocklechain/blockle-os"
+homepage = "https://os.blockle.org"
+description = "Host-side RFC 6962 transparency-log tool for BlockleOS: builds a local append-only Merkle tree, signs a Signed Tree Head (LMS or ML-DSA, reusing the blockle-sign signer), and emits inclusion/consistency proofs in exactly the wire format crates/translog verifies. Outside the device TCB; operates no public log."
+publish = false
+
+[[bin]]
+name = "blockle-log"
+path = "src/main.rs"
+
+[dependencies]
+# The DEVICE verifier crate. Reused here for three things, so the host tool and
+# the device agree by construction, not by a second copy of the spec:
+#   1. the RFC 6962 hashing (leaf_hash / node_hash / empty_tree_hash) — byte for
+#      byte the hashes the device recomputes;
+#   2. SignedTreeHead::serialize — the one canonical 88-byte STH encoder; and
+#   3. the wire constants (WIRE_VERSION, PROOF_TYPE_*, MAX_PROOF_NODES) and the
+#      parse_/verify_ functions, which this tool runs over everything it emits to
+#      SELF-VERIFY before writing it out (the same discipline blockle-sign uses).
+# `mldsa` is on so the ML-DSA STH path can be exercised and self-verified.
+translog = { path = "../../crates/translog", features = ["mldsa"] }
+
+# The verifier core. Used ONLY to parse public keys and to self-verify emitted
+# STH signatures (pqverify::lms / pqverify::mldsa). No signing is added to it.
+pqverify = { path = "../../crates/pqverify", features = ["mldsa"] }
+
+# The host-side signer, REUSED rather than reinvented. Its `signer::LmsPrivateKey`
+# (RFC 8554 LMS, not-for-shipping) and `mldsa_signer::MlDsaSigningKey` (FIPS 204)
+# are the SAME tooling the repo already uses for module/image signing. There is
+# no new on-device signer here and no private signing key committed to the repo:
+# keys are generated from a seed at run time.
+blockle-sign = { path = "../blockle-sign" }
+
+# SHA-256 for the log_id convention only (log_id = SHA-256 of the signing public
+# key). The same `sha2` crate and major version the rest of the project uses.
+sha2 = "0.10"
+
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+# Cross-checks in tests/ reuse translog's verifier over every emitted proof.
+hex = "0.4"
+
+[profile.release]
+opt-level = 2
+
+# Detach from the root workspace. See the header: this tool must not be swept
+# into the cross-target build set, and must not perturb translog's feature
+# resolution.
+[workspace]

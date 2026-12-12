@@ -1,0 +1,52 @@
+[package]
+name = "translog"
+description = "BlockleOS Phase-5 device-side transparency-log verifier (no_std, no alloc): RFC 6962 inclusion/consistency proofs and LMS/ML-DSA Signed Tree Heads, built on pqverify. Verify only."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+categories = ["cryptography", "no-std", "embedded"]
+keywords = ["rfc6962", "merkle", "transparency-log", "certificate-transparency", "verified-boot"]
+
+[dependencies]
+# The verifier core. Consumed through its PUBLIC API only:
+# lms::{PublicKey,verify}, mldsa::{PublicKey,verify}, fi::checked_bytes_eq +
+# VerifyVerdict::to_result. Never modified by this crate — the structural
+# invariant is that later phases consume pqverify and never change it.
+pqverify = { workspace = true }
+
+# SHA-256. The RFC 6962 hashing (empty/leaf/node) runs on this. pqverify's own
+# SHA-256 wrapper lives in a PRIVATE module (`mod sha256`), so it is not part of
+# its public API and cannot be used from here without editing pqverify, which
+# the no-modify invariant forbids. So, exactly as the Phase-4 kernel does for
+# its self-measurement hash, this crate depends on the SAME workspace `sha2`
+# crate and version: a BlockleOS build still contains one SHA-256 implementation
+# (pqverify wraps this very crate internally), and `src/sha256.rs` is this
+# crate's single call site, mirroring pqverify's wrapper byte for byte.
+sha2 = { workspace = true }
+
+# On bare metal, force sha2's portable software backend — the same two reasons
+# as pqverify and the kernel: the SHA-NI backend needs SSE the x86_64-unknown-none
+# target is built without, and the dispatcher runs CPUID before the platform is up.
+[target.'cfg(target_os = "none")'.dependencies]
+sha2 = { workspace = true, features = ["force-soft"] }
+
+[dev-dependencies]
+# Host-only. The STH signature tests need to PRODUCE a signature to then verify;
+# `pqverify` is verify-only and has no signer, so the ML-DSA positive control
+# signs with `fips204` directly (exactly as `crates/blockleos-kernel`'s gate
+# tests do). This is a test fixture, never a capability of the library: there is
+# no signing anywhere in `translog` and none on device.
+fips204 = { version = "0.4", features = ["default-rng", "ml-dsa-44"] }
+
+[features]
+default = []
+
+# ML-DSA Signed Tree Heads via `pqverify`'s ML-DSA path. Forwards straight to
+# `pqverify/mldsa`; the LMS STH path is always available and needs no feature.
+mldsa = ["pqverify/mldsa"]
+
+[package.metadata.docs.rs]
+all-features = true
