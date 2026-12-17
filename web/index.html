@@ -34,7 +34,7 @@
 </header>
 
 <div class="phase-strip">
-  <strong>Phase 1 is done; Phase 2 is in progress.</strong> The verifier core is built and tested, and the integration layer builds and passes its own suites — but has never run on hardware. Phases 3–5 are a plan — <a href="/roadmap.html">stated phase by phase</a>.
+  <strong>All five phases are implemented.</strong> The verifier core (Phase 1) is built and tested; phases 2–5 — MCU verified boot, a signed boot chain and UEFI loader, the PQ-verified kernel, and an RFC 6962 update-log verifier — are built and validated under QEMU and on the host. Nothing has run on real silicon, and there is no third-party audit — <a href="/roadmap.html">stated phase by phase</a>.
 </div>
 
 <main id="main">
@@ -210,7 +210,7 @@
 
 <section class="section">
   <div class="wrap">
-    <span class="kicker">Phase 2, in progress</span>
+    <span class="kicker">Phase 2 — implemented, QEMU-validated</span>
     <h2>It now speaks to the build systems you already use</h2>
     <p class="section-lede">A verifier nobody can call is a library, not a product. Four integrations exist so the thing can be reached from where firmware is actually built &mdash; each one builds and passes its own suite, and <strong>not one of them has run on hardware or inside its upstream&rsquo;s own build system.</strong> That line is the point of this section, not a disclaimer at the bottom of it.</p>
 
@@ -271,7 +271,7 @@
     <ul class="plain">
       <li><b>No third-party audit.</b> Not commissioned, not scheduled. The test suite is described in full on the <a href="/measured.html">measured numbers</a> page so you can judge its coverage yourself, but an internal test suite is not an audit and we are not going to call it one.</li>
       <li><b>Nothing has run on a microcontroller.</b> Flash cost comes from linked images, and stack high-water and instructions per verification were measured by the firmware itself under QEMU. <strong>Not one cycle count, wall-clock time or energy figure exists on any part</strong>, because an emulator models none of those, and the harness prints <code>not measured</code> rather than converting the figures it does have into the ones it does not.</li>
-      <li><b>No bootable image for a microcontroller.</b> There are no per-part linker scripts, because no part has been chosen &mdash; and a linker script for a part nobody selected would be decoration. The bench&rsquo;s own Cortex-M images exist to be measured, not to boot a product.</li>
+      <li><b>No bootable image on real silicon.</b> There is now an STM32F405 signed-boot chain-of-trust and an x86-64 UEFI loader, built and validated under QEMU (<code>make phase3-mcu</code> / <code>make phase3-uefi</code>) &mdash; but nothing has run on a real part, and the stage-0 stub is 18,460 B, which overflows sector 0&rsquo;s 16 KiB and must be shrunk or relocated before any silicon. QEMU is not a part.</li>
       <li><b>No AVR build.</b> The 2 KB tier is the reason LMS is in this project at all, but AVR is not among the built targets. The bottom row of the tier table is an argument from the algorithm&rsquo;s own size constants, not from a compiled artifact, and it is labelled that way.</li>
       <li><b>Five parameter choices have no official vector.</b> Winternitz <code>w = 1</code> and <code>w = 2</code>, and tree heights 15, 20 and 25, are implemented but RFC 8554 publishes no test case for them, so they are not covered by vector tests. Nor is every <em>pairing</em> of a covered height with a covered width: the two published cases fix h=5 with w=8 and h=10 with w=4, and nothing else. That gap is real and it is not papered over with a self-generated vector.</li>
       <li><b>No timing side-channel analysis.</b> Verification handles only public values &mdash; public key, message, signature &mdash; so there is no secret for a timing channel to leak. That is the standard reason this is deprioritised, and it is not the same as having analysed it.</li>
@@ -284,7 +284,7 @@
   <div class="wrap">
     <div class="cta">
       <h2>If you are scoping a part now</h2>
-      <p>Phase 2 &mdash; a bootloader that actually refuses unsigned firmware on real hardware &mdash; is per-part work: a linker script, a memory map, the flash geometry, and a stack watermark. It is not generic and it would be dishonest to present it as generic.</p>
+      <p>What is left is <strong>real silicon</strong> &mdash; a bootloader that refuses unsigned firmware on an actual part rather than under QEMU &mdash; and that is per-part work: a linker script, a memory map, the flash geometry, and a stack watermark on the real part. It is not generic and it would be dishonest to present it as generic.</p>
       <p>The specific inputs that turn the pending rows into measurements are: <strong>the MCU</strong>; <strong>the RAM and flash you can give the boot path</strong>; <strong>where the root key can live</strong> (mask ROM, OTP, or lockable flash); <strong>your release cadence across the product&rsquo;s service life</strong>, which is what picks the tree height you can never raise afterwards; and <strong>whether the image streams from internal or external flash</strong>.</p>
       <p>Send those five and the conversation can start at the parameter set instead of at the pitch.</p>
       <div class="hero-cta">
@@ -308,7 +308,7 @@
       <a href="https://github.com/Blocklechain/blockle-os">Source</a>
       <a href="mailto:alex@blockle.org">Contact</a>
     </nav>
-    <p class="fine">Phase 1 of 5 is implemented. Phases 2&ndash;5 are a plan, not a schedule, and not a description of working software. No figure on this site is an estimate: measured numbers name the machine and the command that produced them, specification constants are marked as such, and anything nobody has run says <em>not measured</em>, with no figure next to it.</p>
+    <p class="fine">All five phases are implemented and validated under QEMU and on the host. Nothing has run on real silicon &mdash; the OTP root of trust is software-modeled, cycles and energy are not measured, and there is no third-party audit. No figure on this site is an estimate: measured numbers name the machine and the command that produced them, specification constants are marked as such, and anything nobody has run says <em>not measured</em>, with no figure next to it.</p>
   </div>
 </footer>
 

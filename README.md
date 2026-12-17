@@ -3,12 +3,15 @@
 Post-quantum verified boot, from 8-bit microcontrollers up to an x86-64 kernel.
 
 This workspace holds the verifier that every other part of BlockleOS depends on,
-plus the scaffolding the later phases build inside. **The verifier is done and
-tested. The integration layer that lets somebody else's bootloader call it
-builds and passes its own tests here, but has never run on hardware or inside
-its upstream's build system. Phases 3-5 are stubs.** The tables below say
-exactly which is which, and nothing in this repository claims to do more than it
-does.
+and the five phases that build on it. **All five phases are implemented. The
+verifier core (Phase 1) is done and tested (its internal adversarial-audit
+findings are all fixed; there is no third-party audit). Phases 2-5 — microcontroller
+verified boot, a signed boot chain and UEFI loader, the PQ-verified kernel, and
+a tamper-evident update-log verifier — are built and validated under QEMU and on
+the host; none has run on real silicon, the OTP root of trust is still
+software-modeled, and cycles and energy are not measured anywhere.** The tables
+below say exactly which is which, and nothing in this repository claims to do
+more than it does.
 
 ---
 
@@ -18,8 +21,12 @@ does.
 |---|---|---|
 | [`crates/pqverify`](crates/pqverify) | The verifier core. LMS/HSS (RFC 8554) and ML-DSA (FIPS 204). `no_std`, no `alloc`, no panicking paths. | **Working.** Passes both official RFC 8554 Appendix F vectors, plus 22,448 exhaustive single-bit mutation rejections. |
 | [`crates/pqverify-ffi`](crates/pqverify-ffi) | C ABI (`staticlib` + `cdylib`) so C firmware can call the verifier. | **Working.** Exercised from real C by `make test-c`. LMS verification routes through the fault-injection-hardened path. |
-| [`crates/boot`](crates/boot) | Boot stub: reset vector, UEFI entry, and the `authorize()` decision point. | **Stub.** Compiles for all four targets. The x86-64 PVH stub does run under QEMU and measures itself; no real part has been chosen and no linker script for one exists. |
-| [`bench`](bench) | Measurement harness. | **Working for the ARM targets.** Flash sizes, stack high-water marks and guest-instruction counts are measured; cycles, energy, and everything on `x86_64-unknown-none` print `not measured` with a reason. |
+| [`crates/boot`](crates/boot) | Boot stub: reset vector, UEFI entry, and the `authorize()` decision point. | **Implemented.** Compiles for all four targets; the x86-64 PVH stub boots under QEMU and measures itself. No real part's linker script; nothing on silicon. |
+| [`crates/board-stm32f4`](crates/board-stm32f4) | Phase 2: STM32F405 verified-boot board support. | **Implemented, QEMU-validated** (`make phase2-board`). Flash/stack/instruction counts measured under QEMU. Not on silicon; the OTP root is software-modeled (a mock, not a root of trust); cycles/energy not measured. |
+| [`crates/boot-stm32f4`](crates/boot-stm32f4), [`crates/uefi-loader`](crates/uefi-loader) | Phase 3: a two-stage STM32F405 signed-boot chain-of-trust and an x86-64 UEFI loader. | **Implemented, QEMU-validated** (`make phase3-mcu` / `make phase3-uefi`). Open item: the stage-0 stub is 18,460 B and overflows sector 0's 16 KiB — it must be shrunk or relocated before any real part. |
+| [`crates/blockleos-kernel`](crates/blockleos-kernel) | Phase 4: an `x86_64-unknown-none` `no_std` kernel with PQ-verified (ML-DSA) module and driver loading; the load gate is bypass-proof by type — a `#[must_use]` `VerifiedModule` passed by value, so skipping verification will not compile. | **Implemented, QEMU-validated via the PVH path** (`make phase4-kernel`, 8/8: a good module accepted; unsigned, tampered-payload, tampered-manifest, wrong-key and below-floor-counter all refused; a glitch denied). Open items: the UEFI+OVMF→kernel handoff hangs at W^X re-protect (OVMF's page tables differ from the verified PVH identity map), and a dedicated adversarial review of the load gate (TOCTOU/bypass) is still owed before silicon. |
+| [`crates/translog`](crates/translog) | Phase 5: device-side RFC 6962 inclusion- and consistency-proof verification plus Signed-Tree-Head signature verification over `pqverify` (LMS by default, ML-DSA-44 under `--features mldsa`). | **Implemented, host-tested**; builds `thumbv6m` / `thumbv7em` / `x86_64-unknown-none`. Honesty wall: a *running* public witnessed log is design-only and **not built** — split-view/equivocation defence, durable last-STH chaining and trusted-clock freshness are out of scope and labeled so. No measured numbers. |
+| [`bench`](bench) | Measurement harness. | **Working for the ARM targets.** Flash sizes, stack high-water marks and guest-instruction counts are measured under QEMU; cycles, energy, and everything on `x86_64-unknown-none` print `not measured` with a reason. |
 | [`integration/`](#integration--the-glue-and-exactly-how-far-it-has-been-taken) | The glue: a Zephyr module, an MCUboot signature type, a PSA Crypto API driver, and anti-rollback/root-of-trust provisioning. Not cargo workspace members. | **Builds and is host-tested; no hardware and no upstream build.** Each directory's README names its own commands and its own gaps; the section below is the index. |
 
 ### Honest status of the claims in this repo
@@ -401,19 +408,21 @@ Two cross-cutting facts that belong here rather than in a footnote:
 
 ## Phase plan
 
-Phase 1 is the only one finished. Phase 2 has the integration work above —
-written, host-tested, and with no hardware or upstream-build evidence behind it.
-Phases 3-5 are the intended shape, written down so the scaffolding has somewhere
-to go — they are a plan, not a schedule, and not a description of working
-software.
+All five phases are implemented. Phase 1 — the verifier core — is done and
+audited. Phases 2-5 are built and validated under QEMU and on the host, each
+with the open items its row below names; none has run on real silicon, the OTP
+root of trust is software-modeled, and no cycles or energy figure is measured
+anywhere. The integration work for Phase 2 (Zephyr module, MCUboot signature
+type, PSA driver, anti-rollback/root-of-trust) builds and is host-tested, with
+no hardware or upstream-build evidence behind it yet.
 
 | Phase | Goal | Crates | Status |
 |---|---|---|---|
 | **1. Verifier core** | One audited verifier that every later phase and the microcontroller firmware-security product both link against. LMS/HSS + ML-DSA, `no_std`, no `alloc`, no panics, C ABI. | `pqverify`, `pqverify-ffi`, `bench` | **Done.** RFC 8554 vectors pass; C ABI exercised from C. |
-| **2. Microcontroller verified boot** | The product: a vendor's C bootloader links `libpqverify.a` and refuses unsigned firmware. Per-part linker scripts, the streaming-from-flash path, and cost figures on a real part rather than an emulator. | `boot` (binaries), `bench`, `integration/` | **In progress, no hardware evidence.** The integration layer exists and is host-tested — Zephyr module, MCUboot signature type, PSA driver, anti-rollback/root-of-trust (see the section above for what each one does and does not establish). `boot` itself is still a stub: `authorize()` and the reset/UEFI entry points exist, nothing links or boots on a real part. The QEMU-based flash/stack/instruction measurement is done; cycles and energy need hardware. |
-| **3. Bootable image** | A real signed image for one chosen part and one x86-64 UEFI loader. Memory maps, vector tables, chain-of-trust to a root in OTP or mask ROM. | `boot` | Stub. `arch.rs` assembles the two entry conventions and deliberately does not link. |
-| **4. Kernel** | BlockleOS proper on `x86_64-unknown-none`: PQ-verified module and driver loading, with `pqverify` as the gate. This is where `--features mldsa` becomes the normal configuration. | new kernel crate, `pqverify` | Not started. |
-| **5. Tamper-evident public update log** | An append-only public log of every image a vendor signs, with a periodically published 32-byte root a device checks with the SHA-256 it already needs for LMS. Where that root is published is a configuration choice, not a design change — a co-signing witness set, a sector registry run by a regulator or industry body, or a log we operate ourselves are all candidate media, and none is built. | new crate | Not started. Design written up; nothing running. |
+| **2. Microcontroller verified boot** | The product: a vendor's C bootloader links `libpqverify.a` and refuses unsigned firmware. Per-part linker scripts, the streaming-from-flash path, and cost figures on a real part rather than an emulator. | `board-stm32f4`, `boot`, `bench`, `integration/` | **Implemented, QEMU-validated** (`make phase2-board`). STM32F405 verified boot runs under QEMU; the integration layer — Zephyr module, MCUboot signature type, PSA driver, anti-rollback/root-of-trust — builds and is host-tested (see the section above for what each does and does not establish). Not on silicon: the OTP root is software-modeled, cycles and energy are not measured. The QEMU flash/stack/instruction measurement is done. |
+| **3. Bootable image** | A signed image for one chosen part and one x86-64 UEFI loader. Memory maps, vector tables, chain-of-trust to a root in OTP or mask ROM. | `boot-stm32f4`, `uefi-loader` | **Implemented, QEMU-validated** (`make phase3-mcu` / `make phase3-uefi`): a two-stage STM32F405 signed-boot chain-of-trust and an x86-64 UEFI loader. Open item: the stage-0 stub is 18,460 B and overflows sector 0's 16 KiB — shrink or relocate before any real part. |
+| **4. Kernel** | BlockleOS proper on `x86_64-unknown-none`: PQ-verified module and driver loading, with `pqverify` as the gate. This is where `--features mldsa` becomes the normal configuration. | `blockleos-kernel`, `pqverify` | **Implemented, QEMU-validated via the PVH path** (`make phase4-kernel`, 8/8). The load gate is bypass-proof by type (a `#[must_use]` `VerifiedModule` by value). Open items: the UEFI+OVMF→kernel handoff hangs at W^X re-protect (OVMF's page tables differ from the verified PVH identity map); an adversarial review of the gate (TOCTOU/bypass) is still owed before silicon. |
+| **5. Tamper-evident public update log** | An append-only public log of every image a vendor signs, with a periodically published 32-byte root a device checks with the SHA-256 it already needs for LMS. Where that root is published is a configuration choice, not a design change — a co-signing witness set, a sector registry run by a regulator or industry body, or a log we operate ourselves are all candidate media. | `translog` | **Implemented, host-tested.** Device-side RFC 6962 inclusion/consistency-proof and Signed-Tree-Head verification over `pqverify` (LMS default, ML-DSA-44 under `--features mldsa`), building for `thumbv6m`/`thumbv7em`/`x86_64-unknown-none`. Honesty wall: a *running* public witnessed log is design-only and not built; split-view defence, durable last-STH chaining and trusted-clock freshness are out of scope and labeled so. |
 
 The dependency arrow runs one way: later phases consume `pqverify` and never
 modify it. If a phase needs the verifier changed, that is a change to Phase 1

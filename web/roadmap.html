@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Roadmap — BlockleOS</title>
-<meta name="description" content="Five phases of BlockleOS, with what exists today stated plainly. Phase 1 — the verifier core — is implemented and tested. Phases 2 through 5 are a plan, not a schedule.">
+<meta name="description" content="Five phases of BlockleOS, with what exists today stated plainly. All five are implemented and validated under QEMU and on the host. Nothing has run on real silicon; cycles and energy are not measured.">
 <link rel="canonical" href="https://os.blockle.org/roadmap.html">
 <meta name="theme-color" content="#07090c">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta property="og:type" content="article">
 <meta property="og:title" content="Roadmap — BlockleOS">
-<meta property="og:description" content="Phase 1 is implemented. Phases 2–5 are the intended shape, written down so the scaffolding has somewhere to go.">
+<meta property="og:description" content="All five phases implemented and validated under QEMU and on the host. Nothing on real silicon; the OTP root is software-modeled; cycles and energy not measured.">
 <meta property="og:url" content="https://os.blockle.org/roadmap.html">
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -38,8 +38,8 @@
 <section class="hero">
   <div class="wrap">
     <span class="eyebrow">Five phases</span>
-    <h1>Phase 1 is implemented. The other four are a plan</h1>
-    <p class="lede">Phases 2 to 5 are written down so the scaffolding has somewhere to go. They are the intended shape of the work &mdash; <strong>not a schedule, and not a description of working software</strong>. Nothing on this page describes a date, because we do not have dates to give you and an invented one is worse than none.</p>
+    <h1>All five phases are implemented. None has run on silicon</h1>
+    <p class="lede">Phases 2 to 5 are built and validated under QEMU and on the host, each with the open items its card below names. <strong>Nothing has run on a real part</strong> &mdash; the OTP root of trust is software-modeled, and no cycle, wall-clock or energy figure is measured anywhere. Nothing on this page describes a date, because we do not have dates to give you and an invented one is worse than none.</p>
   </div>
 </section>
 
@@ -49,7 +49,7 @@
     <h2>What exists today, in one paragraph</h2>
     <div class="read">
       <p>There is a verifier core: LMS and HSS per RFC 8554, plus an ML-DSA-44 wrapper over the <code>fips204</code> crate behind an off-by-default feature. It is <code>no_std</code> with no <code>alloc</code>, it has no panicking paths &mdash; enforced as denied lints on four targets rather than by review &mdash; and it passes both official RFC 8554 Appendix F vectors plus 22,448 exhaustive single-bit mutation rejections. There is a C ABI with a hand-written header, compiled by a real C compiler under <code>-Werror</code> and called through, including the streaming entry point. There is a measurement harness that refuses to print figures it has not measured, and it has measured flash cost, stack high-water and instructions per verification on freestanding Cortex-M and x86-64 images.</p>
-      <p><strong>That is the whole of it.</strong> No part selected. <strong>Nothing has run on a microcontroller</strong> &mdash; the Cortex-M figures were taken under emulation, and no cycle, wall-clock or energy figure exists on any part. No product bootloader. No kernel. No update log. The <a href="/measured.html">measured numbers</a> page is the long form of the same statement.</p>
+      <p>Built on that core, all four later phases now exist and run under QEMU or on the host: an STM32F405 verified-boot board, a two-stage signed-boot chain and an x86-64 UEFI loader, an <code>x86_64-unknown-none</code> kernel that refuses any module whose signature does not verify, and a device-side RFC 6962 update-log verifier. <strong>None of it has run on a real microcontroller</strong> &mdash; every figure was taken under emulation, no cycle, wall-clock or energy figure exists on any part, the OTP root of trust is software-modeled, and there is no third-party audit. The <a href="/measured.html">measured numbers</a> page is the long form of the same statement.</p>
     </div>
   </div>
 </section>
@@ -74,54 +74,56 @@
       </dl>
     </div>
 
-    <div class="phase">
+    <div class="phase done">
       <div class="phase-head">
         <span class="ph">Phase 2</span>
         <h3>Microcontroller verified boot</h3>
-        <span class="pill pending">Stub</span>
+        <span class="pill measured">Implemented · QEMU</span>
       </div>
       <p>This is the product. A vendor&rsquo;s existing C bootloader links <code>libpqverify.a</code>, checks the image against a root in OTP, and refuses to run anything that does not verify. Per-part linker scripts, the streaming-from-flash path wired end to end, and &mdash; the part that matters commercially &mdash; <strong>flash and RAM figures for a named part on a real bench</strong>, together with the cycle and energy figures that an emulator cannot produce.</p>
       <dl>
         <dt>Exists</dt><dd>The <code>authorize()</code> decision point, the reset-vector and UEFI entry conventions, and the bench&rsquo;s own freestanding Cortex-M images &mdash; which link, run under QEMU, and watermark their own stack. That is where the flash, stack and instruction figures on the <a href="/measured.html">measured numbers</a> page come from.</dd>
-        <dt>Does not exist</dt><dd>No vendor bootloader links this yet, and nothing has booted on a part. No part has been chosen, so there are no per-part linker scripts &mdash; and a linker script for an unselected part would be decoration.</dd>
+        <dt>On QEMU, not silicon</dt><dd>STM32F405 verified boot runs under QEMU (<code>make phase2-board</code>), and the integration layer builds and is host-tested. No vendor bootloader links this on a real part yet; nothing has booted on silicon; the OTP root is software-modeled, and cycles and energy are not measured.</dd>
         <dt>Why it is per-part</dt><dd>A memory map, a flash geometry and a stack watermark are properties of a board, not of an algorithm. Presenting this phase as generic would be a sales claim.</dd>
       </dl>
     </div>
 
-    <div class="phase">
+    <div class="phase done">
       <div class="phase-head">
         <span class="ph">Phase 3</span>
         <h3>Bootable image</h3>
-        <span class="pill pending">Stub</span>
+        <span class="pill measured">Implemented · QEMU</span>
       </div>
       <p>A real signed image for one chosen microcontroller and one x86-64 UEFI loader. Memory maps, vector tables, and the chain of trust terminating in a root held in OTP or mask ROM &mdash; the point at which &ldquo;flash cost&rdquo; stops being a figure for an instruction set and becomes a figure for <em>your</em> part, with your memory map in it.</p>
       <dl>
-        <dt>Exists</dt><dd><code>arch.rs</code> assembles the two entry conventions. There is also an x86-64 boot image that does boot under QEMU, measures itself, and checks that digest against the host&rsquo;s digest of the same ELF &mdash; <code>make -C crates/boot verify</code>. It is a demonstration on an emulated x86-64 machine, not a product bootloader and not a microcontroller.</dd>
-        <dt>Does not exist</dt><dd>Everything else on this card: no chosen part, no memory map, no root in OTP, no UEFI loader.</dd>
+        <dt>Exists</dt><dd>A two-stage STM32F405 signed-boot chain-of-trust and an x86-64 UEFI loader, built and validated under QEMU &mdash; <code>make phase3-mcu</code> / <code>make phase3-uefi</code>. Each stage verifies the next against a root before handing control over.</dd>
+        <dt>Open item</dt><dd>Nothing has run on silicon, and the stage-0 stub is 18,460 B &mdash; it overflows sector 0&rsquo;s 16 KiB and must be shrunk or relocated before a real part. The root of trust is still software-modeled, not fused OTP.</dd>
       </dl>
     </div>
 
-    <div class="phase">
+    <div class="phase done">
       <div class="phase-head">
         <span class="ph">Phase 4</span>
         <h3>Kernel</h3>
-        <span class="pill muted">Not started</span>
+        <span class="pill measured">Implemented · QEMU</span>
       </div>
       <p>BlockleOS proper on <code>x86_64-unknown-none</code>: post-quantum verified module and driver loading, with the Phase 1 verifier as the gate. This is the tier where RAM stops being the constraint, so it is where <code>--features mldsa</code> becomes the normal configuration rather than the exception.</p>
       <dl>
-        <dt>Status</dt><dd>Not started. There is no kernel crate.</dd>
+        <dt>Status</dt><dd>Implemented and validated under QEMU via the PVH path (<code>make phase4-kernel</code>, 8/8): a good module is accepted; unsigned, tampered-payload, tampered-manifest, wrong-key and below-floor-counter modules are refused, and a glitch is denied. The load gate is bypass-proof by type &mdash; a <code>#[must_use] VerifiedModule</code> passed by value, so skipping verification does not compile.</dd>
+        <dt>Open items</dt><dd>The UEFI+OVMF&rarr;kernel handoff hangs at W^X re-protect (OVMF&rsquo;s page tables differ from the verified PVH identity map), so the PVH path is the verified one. A dedicated adversarial review of the load gate (TOCTOU/bypass) is still owed before silicon. Nothing has run on a real part.</dd>
       </dl>
     </div>
 
-    <div class="phase">
+    <div class="phase done">
       <div class="phase-head">
         <span class="ph">Phase 5</span>
         <h3>Tamper-evident public update log</h3>
-        <span class="pill muted">Not started</span>
+        <span class="pill measured">Implemented · host</span>
       </div>
       <p>An append-only public log of every image a vendor signs, with a periodically published root, so that &ldquo;what is this unit running, and was that build ever published to anyone else&rdquo; becomes a checkable claim rather than a row in a database somebody has write access to. A device checks a Merkle inclusion proof using the SHA-256 it already needs for LMS, so it adds no new cryptographic code to the component you cannot patch.</p>
       <dl>
-        <dt>Status</dt><dd>Design only. <a href="/update-log.html">The design is written up</a> so it can be argued with before it is built. No part of it is running.</dd>
+        <dt>Status</dt><dd>The device-side verifier is implemented and host-tested: RFC 6962 inclusion and consistency proofs plus Signed-Tree-Head signature verification over <code>pqverify</code> (LMS default, ML-DSA-44 under <code>--features mldsa</code>), building for <code>thumbv6m</code>, <code>thumbv7em</code> and <code>x86_64-unknown-none</code>.</dd>
+        <dt>Honesty wall</dt><dd>A <em>running</em> public witnessed log is <a href="/update-log.html">design only</a> and not built &mdash; split-view/equivocation defence, durable last-STH chaining and trusted-clock freshness are out of scope and labeled so. No measured numbers for this crate.</dd>
       </dl>
     </div>
 
@@ -185,7 +187,7 @@
       <a href="https://github.com/Blocklechain/blockle-os">Source</a>
       <a href="mailto:alex@blockle.org">Contact</a>
     </nav>
-    <p class="fine">Phase 1 of 5 is implemented. Phases 2&ndash;5 are a plan, not a schedule, and not a description of working software. No figure on this site is an estimate: measured numbers name the machine and the command that produced them, specification constants are marked as such, and anything nobody has run says <em>not measured</em>, with no figure next to it.</p>
+    <p class="fine">All five phases are implemented and validated under QEMU and on the host. Nothing has run on real silicon &mdash; the OTP root of trust is software-modeled, cycles and energy are not measured, and there is no third-party audit. No figure on this site is an estimate: measured numbers name the machine and the command that produced them, specification constants are marked as such, and anything nobody has run says <em>not measured</em>, with no figure next to it.</p>
   </div>
 </footer>
 
