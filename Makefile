@@ -27,7 +27,8 @@ CC ?= cc
 
 .PHONY: help build-all build-host build-bare test test-c test-exhaustive \
         verify-codegen lint fmt fmt-check measure run-qemu phase2-board \
-        doc clean ci
+        phase3-mcu phase3-uefi phase4-kernel phase4-uefi phase5-translog \
+        phase5-log doc clean ci
 
 help:
 	@echo "BlockleOS — make targets"
@@ -43,6 +44,12 @@ help:
 	@echo "  fmt / fmt-check  rustfmt"
 	@echo "  measure          host throughput and cross-target size"
 	@echo "  phase2-board     build+boot the STM32F405 (netduinoplus2) image, read its verdict"
+	@echo "  phase3-mcu       build+boot the STM32F405 stage0->stage1 signed-boot chain, read its verdict"
+	@echo "  phase3-uefi      build+boot the x86-64 UEFI loader under OVMF, read its verdict"
+	@echo "  phase4-kernel    build+boot the x86-64 kernel via PVH -kernel, read its verdict"
+	@echo "  phase4-uefi      build+boot the kernel end-to-end under OVMF (loader verifies+loads), read its verdict"
+	@echo "  phase5-translog  test the RFC 6962 log verifier (crates/translog) + build it for every bare target"
+	@echo "  phase5-log       test the host-side log tool (tools/blockle-log) + verify its fixtures through translog"
 	@echo "  run-qemu         not wired up yet; prints why"
 	@echo "  doc              rustdoc for the workspace"
 	@echo "  ci               fmt-check + lint + build-all + test + test-c"
@@ -169,6 +176,126 @@ phase2-board:
 	    exit 0; \
 	fi; \
 	bash ci-phase2/run-qemu.sh "$$elf"
+
+# -- phase 3: signed-boot chain (STM32F405) + x86-64 UEFI loader -------------
+
+# Build the Phase-3 two-stage signed-boot chain for the STM32F405 and boot it
+# under QEMU's netduinoplus2 model, then read the verdict from its semihosting
+# output via ci-phase3/run-mcu.sh. That runner enforces the honesty label
+# (every backend_class line must be the software mock) on top of the Phase-2
+# RESULT=PASS / END contract.
+#
+# The MCU lane shipped this as crates/boot-stm32f4 — its own workspace, with the
+# thumbv7em target and the stub linker script pinned in its .cargo/config.toml +
+# build.rs — so it is built from its own directory with a dedicated
+# CARGO_TARGET_DIR, exactly like phase2-board. Tolerant in the bench style:
+# a missing cross target or QEMU says so and does NOT fail the invocation.
+MCU_DIR       := crates/boot-stm32f4
+MCU_BIN       := boot-stm32f4
+MCU_TARGETDIR ?= $(CURDIR)/target/phase3-mcu
+phase3-mcu:
+	@if ! rustup target list --installed 2>/dev/null | grep -q '^$(M4)$$'; then \
+	    echo "phase3-mcu: could not run — rust target $(M4) is not installed"; \
+	    echo "  (install with: rustup target add $(M4))"; \
+	    exit 0; \
+	fi
+	cd $(MCU_DIR) && CARGO_TARGET_DIR=$(MCU_TARGETDIR) cargo build --release
+	@elf=$(MCU_TARGETDIR)/$(M4)/release/$(MCU_BIN); \
+	if ! command -v qemu-system-arm >/dev/null 2>&1; then \
+	    echo "phase3-mcu: built $$elf, but qemu-system-arm is absent — boot not measured"; \
+	    echo "  (install qemu-system-arm to run the netduinoplus2 chain boot)"; \
+	    exit 0; \
+	fi; \
+	rc=0; REQUIRE_HANDOFF=1 STAGE0_MARK='^verdict_good=AUTHORIZED' STAGE1_MARK='^reached_via=stage-0 verified handoff' bash ci-phase3/run-mcu.sh "$$elf" || rc=$$?; \
+	if [ $$rc -eq 3 ]; then echo "phase3-mcu: could not run (not a PASS)"; exit 0; fi; \
+	exit $$rc
+
+# Build the x86-64 UEFI loader and boot it under QEMU + OVMF, reading the
+# verdict from the 16550 serial markers via the crate's own run-ovmf.sh. The
+# UEFI lane shipped this as crates/uefi-loader — its own workspace with the
+# x86_64-unknown-uefi target pinned — so it is built from its own directory.
+# Tolerant: a missing target, QEMU, or OVMF says so and does NOT fail the tree.
+UEFI_DIR       := crates/uefi-loader
+UEFI_TARGET    := x86_64-unknown-uefi
+UEFI_TARGETDIR ?= $(CURDIR)/target/phase3-uefi
+phase3-uefi:
+	@if ! rustup target list --installed 2>/dev/null | grep -q '^$(UEFI_TARGET)$$'; then \
+	    echo "phase3-uefi: could not run — rust target $(UEFI_TARGET) is not installed"; \
+	    echo "  (install with: rustup target add $(UEFI_TARGET))"; \
+	    exit 0; \
+	fi; \
+	if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then \
+	    echo "phase3-uefi: could not run — qemu-system-x86_64 is absent"; \
+	    echo "  (install qemu-system-x86 + OVMF to run the loader under OVMF)"; \
+	    exit 0; \
+	fi
+	cd $(UEFI_DIR) && CARGO_TARGET_DIR=$(UEFI_TARGETDIR) cargo build --release --features qemu-exit
+	@efi=$(UEFI_TARGETDIR)/$(UEFI_TARGET)/release/blockle-boot-uefi.efi; \
+	rc=0; bash $(UEFI_DIR)/scripts/run-ovmf.sh --efi "$$efi" --mode verify || rc=$$?; \
+	if [ $$rc -eq 3 ]; then echo "phase3-uefi: could not run (not a PASS)"; exit 0; fi; \
+	exit $$rc
+
+# -- phase 4: the x86-64 kernel + PQ-verified module loader ------------------
+#
+# The kernel landed as crates/blockleos-kernel (a root workspace member, kept
+# out of default-members because its bin only links for x86_64-unknown-none).
+# Its bootable bin is gated behind the `kernel-bin` feature and linked with the
+# PVH script reused from crates/boot, so the ci-phase4 targets are pointed at
+# those here (the shipped defaults assume a bare `mldsa` build and a crate-local
+# link/ script this crate does not have). phase4-uefi is the deferred milestone:
+# the loader verifies and loads a real kernel ELF and jumps to its 64-bit entry,
+# but the kernel's W^X/paging still assumes the PVH identity map, so the UEFI
+# boot reaches the kernel and stops short of the module self-test — see
+# docs/phase4-kernel.md. Both targets stay bench-tolerant: could-not-run never
+# reads as a pass.
+KERNEL_FEATURES := kernel-bin
+KERNEL_LDSCRIPT := crates/boot/link/pvh-x86_64.ld
+include ci-phase4/makefile-targets.mk
+
+# -- phase 5: the device-side transparency-log verifier (crates/translog) ----
+#
+# Phase 5 adds a pure verifier crate, not a bootable image, so this target is a
+# plain cargo wrapper rather than a QEMU runner — but it keeps the same honesty
+# discipline as the earlier phases: the host tests and the RFC 6962 cross-check
+# (tests/rfc6962.rs builds an independent reference tree and feeds its proofs to
+# the crate) are REQUIRED and fail the invocation if they fail; the cross-target
+# builds are tolerant, so a toolchain without a given bare target says so and
+# does NOT read as a pass. translog consumes pqverify through its public API
+# only and never builds or modifies it here. No QEMU, and NO measured numbers:
+# flash/stack/cycle/energy for translog are "not measured" until a bench rig
+# links it, exactly as the README states for everything unmeasured.
+.PHONY: phase5-translog
+phase5-translog:
+	cargo test -p translog
+	cargo test -p translog --features mldsa
+	@for target in $(BARE_TARGETS); do \
+	    if rustup target list --installed 2>/dev/null | grep -q "^$$target$$"; then \
+	        echo "==> build translog $$target"; \
+	        cargo build -p translog --target $$target || exit 1; \
+	    else \
+	        echo "phase5-translog: $$target not installed — cross build not run"; \
+	        echo "  (install with: rustup target add $$target)"; \
+	    fi; \
+	done
+	@echo
+	@echo "phase5-translog: RFC 6962 inclusion/consistency + STH tests pass on the host"
+	@echo "and translog builds for every installed bare-metal target."
+
+# The HOST side of Phase 5: tools/blockle-log builds a local RFC 6962 tree, signs
+# an STH (reusing the blockle-sign LMS/ML-DSA signer), and emits inclusion and
+# consistency proofs in exactly the wire format translog consumes. It is a
+# standalone std crate (its own workspace), NOT a member of the cross-compiled
+# root workspace, so it can never perturb translog's no_std feature resolution.
+# The tests run the real binary and verify every emitted proof + STH through the
+# device verifier translog. This operates a LOCAL log only; a real public
+# witnessed log is design only / not built.
+.PHONY: phase5-log
+phase5-log:
+	cd tools/blockle-log && cargo test
+	@echo
+	@echo "phase5-log: the host log tool's proofs and STHs (LMS + ML-DSA-44) all"
+	@echo "verify through the device verifier translog. LOCAL log only; a public"
+	@echo "witnessed log is design only / not built."
 
 # -- misc --------------------------------------------------------------------
 

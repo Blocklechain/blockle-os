@@ -1,0 +1,285 @@
+# Phase-3 bring-up: the chain of trust, booted under emulation.
+#
+# CI for docs/phase3-boot-image.md's two headline claims that Phase 2 deferred:
+#
+#   MCU  — a write-protected stage-0 stub on the real STM32F405 map reads a
+#          software-modelled BRoT root from OTP (0x1FFF7800), fault-hardened-
+#          compares the flash key record against the slot-0 digest, routes the
+#          decision through authorize_boot (anchor + rollback + signature, no
+#          early `if`), and jumps to the stage-1 slot at 0x08020000 ONLY on a
+#          Verified verdict — AUTHORIZED for the good RFC 8554 vector image,
+#          REFUSED for tampered / wrong-key / rolled-back images.
+#
+#   UEFI — a new x86-64 loader (blockle-boot-uefi) boots through OVMF firmware
+#          on q35, verifies a signed payload through pqverify, refuses a bad
+#          one, and reaches ExitBootServices / handoff only on Verified.
+#
+# The verdicts are read from each image's own console by the ci-phase3 runners,
+# never from a timeout or an exit code alone.
+#
+# What this establishes: FUNCTIONAL correctness + image/size + layout, under
+# emulation, on machines nobody here owns.
+#
+# What it does NOT establish, and no amount of QEMU could (plan §needs_silicon):
+# cycles, wall-clock, energy, flash wait states / the ART accelerator, real OTP
+# fuse irreversibility or the 16 lock bytes, option-byte write protection of
+# sector 0, the thermometer counter's physical monotonicity, glitch resistance,
+# OVMF's own integrity, UEFI Secure Boot enrolment, or TPM/PCR measured boot.
+# Those stay `not measured`. This workflow emits no such number.
+#
+# ---------------------------------------------------------------------------
+# Parallel-lane handoff (this is the ci-gates lane)
+# ---------------------------------------------------------------------------
+#
+# This lane owns only the build+boot harness: ci-phase3/run-mcu.sh,
+# ci-phase3/run-uefi.sh, and this file. The actual images are produced by the
+# sibling Phase-3 lanes (the stage-0 stub bin + its linker script in
+# crates/boot; the blockle-boot-uefi bin behind a `uefi-loader` feature). Their
+# crate/bin/feature names are NOT owned here, so they are env knobs below with
+# documented defaults. Until a sibling lane has landed the corresponding target,
+# the "Resolve …" step reports COULD NOT RUN (a neutral, green, explicitly
+# not-a-PASS state — matching the Makefile's `phase2-board` tolerance) rather
+# than failing the tree or, worse, passing green on nothing.
+#
+# `pqverify` / `pqverify-ffi` are consumed through their public API only and are
+# never built or modified by this lane.
+
+name: phase3
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ci-phase3/**"
+      - ".github/workflows/phase3.yml"
+      - "docs/phase3-boot-image.md"
+      - "crates/boot-stm32f4/**"
+      - "crates/uefi-loader/**"
+      - "tools/blockle-sign/**"
+      - "integration/rot/**"
+      - "crates/pqverify/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - "ci-phase3/**"
+      - ".github/workflows/phase3.yml"
+      - "docs/phase3-boot-image.md"
+      - "crates/boot-stm32f4/**"
+      - "crates/uefi-loader/**"
+      - "tools/blockle-sign/**"
+      - "integration/rot/**"
+      - "crates/pqverify/**"
+  workflow_dispatch: {}
+
+concurrency:
+  group: phase3-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "2"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  mcu-chain-stm32f405:
+    name: stage0 -> stage1 chain on netduinoplus2 (STM32F405 map)
+    runs-on: ubuntu-latest
+    env:
+      # The MCU lane shipped the stage-0 stub as crates/boot-stm32f4 — its OWN
+      # cargo workspace (like crates/board-stm32f4), with the thumbv7em target
+      # and the stub linker script pinned in its .cargo/config.toml + build.rs,
+      # and no feature flags. So it is built from its own directory, not via
+      # --manifest-path with --features (plan §4.0).
+      BOOT_DIR: crates/boot-stm32f4
+      BOOT_MANIFEST: crates/boot-stm32f4/Cargo.toml
+      BOOT_BIN: boot-stm32f4
+      # The part's ISA — a specialisation of the existing M4F triple, not a new
+      # target (plan §1).
+      BOARD_TARGET: thumbv7em-none-eabihf
+      QEMU_MACHINE: netduinoplus2
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/phase3
+      # When 1, the gate also requires the end-to-end handoff order (stage-0
+      # authorise marker, then stage-1 banner). Left 0 here so a sibling image
+      # that reports only RESULT=PASS still gates; the integrator flips it on
+      # once the stub emits the STAGE0=/STAGE1= markers.
+      REQUIRE_HANDOFF: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Cortex-M4F target
+        run: |
+          rustup target add "$BOARD_TARGET"
+          rustc --version
+          rustup target list --installed | grep "$BOARD_TARGET"
+
+      - name: Install QEMU (qemu-system-arm)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          qemu-system-arm --version | head -1
+
+      - name: Confirm QEMU models the STM32F405 machine
+        run: |
+          if ! qemu-system-arm -machine help | grep -qiw "$QEMU_MACHINE"; then
+            echo "::warning::qemu-system-arm does not model '$QEMU_MACHINE' in this build — MCU boot could not run"
+            qemu-system-arm -machine help | grep -i stm32f4 || true
+            echo "PHASE3_MCU_SKIP=1" >> "$GITHUB_ENV"
+          else
+            qemu-system-arm -machine help | grep -iw "$QEMU_MACHINE"
+          fi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: phase3-mcu
+
+      # Is the sibling stage-0 stub bin wired yet? If not, this is COULD NOT RUN,
+      # not a failure and NOT a pass. The Phase-3 reset() body is a plan until a
+      # sibling lands it (plan §4.0: crates/boot::reset() is hang() today).
+      - name: Resolve stage-0 stub bin
+        run: |
+          if [ "${PHASE3_MCU_SKIP:-0}" = "1" ]; then exit 0; fi
+          if [ ! -f "$BOOT_MANIFEST" ]; then
+            echo "::warning::boot crate manifest not found at '$BOOT_MANIFEST' — MCU could not run"
+            echo "PHASE3_MCU_SKIP=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          has_bin="$(cargo metadata --no-deps --format-version 1 --manifest-path "$BOOT_MANIFEST" \
+            | python3 -c 'import sys,json; m=json.load(sys.stdin); print(any(t["name"]=="'"$BOOT_BIN"'" and "bin" in t["kind"] for p in m["packages"] for t in p["targets"]))')"
+          if [ "$has_bin" != "True" ]; then
+            echo "::warning::stage-0 stub bin '$BOOT_BIN' is not defined in $BOOT_MANIFEST yet — MCU could not run (the sibling MCU lane has not landed the stub bin/linker script; plan §4.0)."
+            echo "PHASE3_MCU_SKIP=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          echo "Using stage-0 stub: $BOOT_MANIFEST (bin: $BOOT_BIN, features: $BOOT_FEATURES)"
+
+      - name: Build the stage-0 stub for the STM32F405 map
+        run: |
+          if [ "${PHASE3_MCU_SKIP:-0}" = "1" ]; then exit 0; fi
+          # Built from the crate's own directory so its pinned .cargo/config.toml
+          # target (thumbv7em-none-eabihf) and --gc-sections apply, and its
+          # build.rs passes the stub linker script. No feature flags: this crate
+          # has none.
+          ( cd "$BOOT_DIR" && cargo build --release )
+
+      - name: Boot the chain on netduinoplus2 and read the verdict
+        run: |
+          if [ "${PHASE3_MCU_SKIP:-0}" = "1" ]; then
+            echo "PHASE3-MCU: COULD NOT RUN (this is not a PASS). See warnings above." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          image="$CARGO_TARGET_DIR/$BOARD_TARGET/release/$BOOT_BIN"
+          if [ ! -f "$image" ]; then
+            echo "::error::expected stub ELF not found at $image"
+            find "$CARGO_TARGET_DIR/$BOARD_TARGET/release" -maxdepth 1 -type f 2>/dev/null || true
+            exit 1
+          fi
+          ls -l "$image"
+          chmod +x ci-phase3/run-mcu.sh
+          set +e
+          REQUIRE_HANDOFF="$REQUIRE_HANDOFF" ci-phase3/run-mcu.sh "$image"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 3 ]; then
+            echo "PHASE3-MCU: COULD NOT RUN (this is not a PASS)." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          echo "PHASE3-MCU: PASS" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  uefi-loader-x86_64:
+    name: UEFI loader boot + verify under OVMF (q35)
+    runs-on: ubuntu-latest
+    env:
+      # The UEFI lane shipped the loader as crates/uefi-loader — its OWN cargo
+      # workspace with x86_64-unknown-uefi pinned in its .cargo/config.toml. The
+      # `qemu-exit` feature makes the loader exit QEMU via isa-debug-exit so the
+      # run does not depend on a timeout (plan §3).
+      UEFI_DIR: crates/uefi-loader
+      UEFI_MANIFEST: crates/uefi-loader/Cargo.toml
+      UEFI_BIN: blockle-boot-uefi
+      UEFI_FEATURES: qemu-exit
+      UEFI_TARGET: x86_64-unknown-uefi
+      QEMU_MACHINE: q35
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/phase3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the UEFI target
+        run: |
+          rustup target add "$UEFI_TARGET"
+          rustc --version
+          rustup target list --installed | grep "$UEFI_TARGET"
+
+      - name: Install QEMU (x86-64) and OVMF
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+          qemu-system-x86_64 --version | head -1
+          ls -l /usr/share/OVMF/ 2>/dev/null || true
+
+      - name: Confirm QEMU models q35
+        run: |
+          if ! qemu-system-x86_64 -machine help | grep -qiw "$QEMU_MACHINE"; then
+            echo "::warning::qemu-system-x86_64 does not model '$QEMU_MACHINE' — UEFI boot could not run"
+            echo "PHASE3_UEFI_SKIP=1" >> "$GITHUB_ENV"
+          else
+            qemu-system-x86_64 -machine help | grep -iw "$QEMU_MACHINE"
+          fi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: phase3-uefi
+
+      # Is the sibling UEFI loader bin wired yet? efi_main() returns
+      # EFI_UNSUPPORTED until the loader lands (plan §3); until the bin exists
+      # this is COULD NOT RUN, not a failure and not a pass.
+      - name: Resolve UEFI loader bin
+        run: |
+          if [ "${PHASE3_UEFI_SKIP:-0}" = "1" ]; then exit 0; fi
+          if [ ! -f "$UEFI_MANIFEST" ]; then
+            echo "::warning::boot crate manifest not found at '$UEFI_MANIFEST' — UEFI could not run"
+            echo "PHASE3_UEFI_SKIP=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          has_bin="$(cargo metadata --no-deps --format-version 1 --manifest-path "$UEFI_MANIFEST" \
+            | python3 -c 'import sys,json; m=json.load(sys.stdin); print(any(t["name"]=="'"$UEFI_BIN"'" and "bin" in t["kind"] for p in m["packages"] for t in p["targets"]))')"
+          if [ "$has_bin" != "True" ]; then
+            echo "::warning::UEFI loader bin '$UEFI_BIN' is not defined in $UEFI_MANIFEST yet — UEFI could not run (the sibling UEFI lane has not landed the blockle-boot-uefi bin behind the '$UEFI_FEATURES' feature; plan §3)."
+            echo "PHASE3_UEFI_SKIP=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          echo "Using UEFI loader: $UEFI_MANIFEST (bin: $UEFI_BIN, features: $UEFI_FEATURES)"
+
+      - name: Build the UEFI loader (.efi)
+        run: |
+          if [ "${PHASE3_UEFI_SKIP:-0}" = "1" ]; then exit 0; fi
+          # Built from the crate's own directory so its pinned .cargo/config.toml
+          # target (x86_64-unknown-uefi) applies. `default = []`, so the only
+          # feature selected is qemu-exit (clean exit under isa-debug-exit).
+          ( cd "$UEFI_DIR" && cargo build --release --features "$UEFI_FEATURES" )
+
+      - name: Boot under OVMF and read the verdict
+        run: |
+          if [ "${PHASE3_UEFI_SKIP:-0}" = "1" ]; then
+            echo "PHASE3-UEFI: COULD NOT RUN (this is not a PASS). See warnings above." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          efi="$CARGO_TARGET_DIR/$UEFI_TARGET/release/${UEFI_BIN}.efi"
+          if [ ! -f "$efi" ]; then
+            # Some toolchains emit without the .efi suffix; accept either.
+            alt="$CARGO_TARGET_DIR/$UEFI_TARGET/release/${UEFI_BIN}"
+            if [ -f "$alt" ]; then efi="$alt"; else
+              echo "::error::expected .efi not found at $efi"
+              find "$CARGO_TARGET_DIR/$UEFI_TARGET/release" -maxdepth 1 -type f 2>/dev/null || true
+              exit 1
+            fi
+          fi
+          ls -l "$efi"
+          chmod +x ci-phase3/run-uefi.sh
+          set +e
+          ci-phase3/run-uefi.sh "$efi"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 3 ]; then
+            echo "PHASE3-UEFI: COULD NOT RUN (this is not a PASS)." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          echo "PHASE3-UEFI: PASS" | tee -a "$GITHUB_STEP_SUMMARY"

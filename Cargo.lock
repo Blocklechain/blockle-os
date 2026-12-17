@@ -89,6 +89,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "blockleos-kernel"
+version = "0.1.0"
+dependencies = [
+ "blockle-boot",
+ "fips204",
+ "pqverify",
+ "sha2",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -386,6 +396,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "translog"
+version = "0.1.0"
+dependencies = [
+ "fips204",
+ "pqverify",
+ "sha2",
 ]
 
 [[package]]

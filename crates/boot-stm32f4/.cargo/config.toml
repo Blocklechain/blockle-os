@@ -1,0 +1,25 @@
+# Build configuration for the STM32F405 Phase-3 signed-boot chain.
+#
+# This crate only ever targets the STM32F405's instruction set, so the target is
+# pinned here: a bare `cargo build --release` from this directory cross-compiles
+# for `thumbv7em-none-eabihf` without needing `--target` on the command line —
+# the same arrangement `crates/board-stm32f4` uses.
+#
+# `--gc-sections` is on because that is how firmware is linked in practice, and
+# because the reported stage-0 flash figure (does the stub fit sector 0's
+# 16 KiB?) has to be the size a product build produces, not a larger one. The
+# stage-0 and stage-1 vector tables are KEEP'd in the linker script so GC cannot
+# drop them.
+#
+# The STM32F405 stub linker script itself is NOT named here. `build.rs` passes
+# it with an absolute path via `cargo:rustc-link-arg-bins`, so the script is
+# found regardless of the linker's working directory.
+
+[build]
+target = "thumbv7em-none-eabihf"
+
+[target.thumbv7em-none-eabihf]
+rustflags = ["-C", "link-arg=--gc-sections"]
+
+[term]
+verbose = false

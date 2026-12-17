@@ -1,0 +1,22 @@
+# Build configuration for the x86-64 UEFI loader.
+#
+# This crate only ever targets the UEFI application ABI, so the target is pinned
+# here: a bare `cargo build --release` from this directory cross-compiles for
+# `x86_64-unknown-uefi` (a PE/COFF `.efi`) without needing `--target` on the
+# command line. Install the target once with:
+#
+#     rustup target add x86_64-unknown-uefi
+#
+# No linker script and no RUSTFLAGS are needed: unlike the PVH image in
+# `crates/boot`, the UEFI firmware has already set up a stack and an identity
+# map before the loader runs, so there is no entry trampoline to place and the
+# default `x86_64-unknown-uefi` link settings (which produce a relocatable EFI
+# application) are exactly what firmware expects. That is the whole reason PVH
+# was chosen first and UEFI is the Phase-3 loader: the loader's job is purely
+# locate -> verify -> hand off, not the mode switch.
+
+[build]
+target = "x86_64-unknown-uefi"
+
+[term]
+verbose = false
